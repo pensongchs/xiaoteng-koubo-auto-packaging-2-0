@@ -1,9 +1,9 @@
 import {mkdir,readFile,writeFile,access} from 'node:fs/promises';
 import {parseArgs} from 'node:util';
 import path from 'node:path';
-import {mediaInfo,parseSrt,root} from './episode-lib.mjs';
-const {values,positionals}=parseArgs({allowPositionals:true,options:{source:{type:'string'},srt:{type:'string'},transcript:{type:'string'},font:{type:'string'}}});
-if(!positionals[0]||!values.source)throw Error('用法：npm run episode -- "单期目录" --source "原片绝对路径" [--srt "字幕.srt"] [--transcript "文案.md"]');
+import {mediaInfo,parseSrt,root,chooseAspect} from './episode-lib.mjs';
+const {values,positionals}=parseArgs({allowPositionals:true,options:{source:{type:'string'},srt:{type:'string'},transcript:{type:'string'},font:{type:'string'},aspect:{type:'string',default:'auto'}}});
+if(!positionals[0]||!values.source)throw Error('用法：npm run episode -- "单期目录" --source "原片绝对路径" [--srt "字幕.srt"] [--transcript "文案.md"] [--aspect 9:16|16:9|auto]');
 const dir=path.resolve(positionals[0]), source=path.resolve(values.source), info=mediaInfo(source);
 await mkdir(dir,{recursive:true});
 if(await access(path.join(dir,'inputs.local.json')).then(()=>true,()=>false))throw Error('单期已存在，请继续修改现有单期');
@@ -11,10 +11,11 @@ for(const folder of ['assets','public/img','public/video','public/audio','out'])
 const font=path.resolve(values.font||path.join(root,'public/fonts/NotoSansSC.ttf'));
 const captions=values.srt?parseSrt(await readFile(values.srt,'utf8')):[];
 const transcript=values.transcript?await readFile(values.transcript,'utf8'):captions.map(c=>c.text).join('\n');
-const plan={meta:{title:path.basename(dir),duration:info.duration,fps:info.fps,font:'fonts/main.ttf'},scenes:[],captions};
+const aspect=chooseAspect(values.aspect,info);
+const plan={meta:{title:path.basename(dir),duration:info.duration,fps:info.fps,font:'fonts/main.ttf',aspect},scenes:[],captions};
 await writeFile(path.join(dir,'inputs.local.json'),JSON.stringify({source,assets:{'fonts/main.ttf':font}},null,2)+'\n');
 await writeFile(path.join(dir,'shotPlan.json'),JSON.stringify(plan,null,2)+'\n');
 await writeFile(path.join(dir,'assets/index.json'),'{"version":1,"assets":[]}\n');
 await writeFile(path.join(dir,'文案.md'),transcript+'\n');
 await writeFile(path.join(dir,'素材出场表.md'),'# 本期素材出场表\n\n没有额外要求时，按默认素材规则制作。自摄素材保留在原位置，通过 inputs.local.json 登记路径。\n\n| 素材名称 | 哪句台词或时间点 | 出场方式 | 裁切、声音等要求 |\n|---|---|---|---|\n');
-console.log(`单期已建立：${dir}\n原片只读，${info.duration.toFixed(2)}秒 / ${info.fps.toFixed(3)}fps。${captions.length?'已导入字幕。':'下一步进行本地转写。'}`);
+console.log(`单期已建立：${dir}\n原片只读，${info.duration.toFixed(2)}秒 / ${info.fps.toFixed(3)}fps，画幅 ${aspect}（${aspect==='16:9'?'横屏1920×1080':'竖屏1080×1920'}${values.aspect==='auto'?'，按原片方向自动选择':''}）。${captions.length?'已导入字幕。':'下一步进行本地转写。'}`);

@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {mkdtemp,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {parseSrt,logicalPath,validateEpisode,removeSilentCaptions,lintDesign} from './episode-lib.mjs';
+import {parseSrt,logicalPath,validateEpisode,removeSilentCaptions,lintDesign,chooseAspect,LAYOUT_CHECK} from './episode-lib.mjs';
+import {layoutFor,sceneBoxes} from '../templates/renderer/layout.ts';
+import {iconFor,numberOf,ordinalOf} from '../templates/renderer/semantics.ts';
 import {createMediaServer} from './media-server.mjs';
 
 test('字幕保留视频绝对时间与空隙',()=>{
@@ -52,4 +54,36 @@ test('设计检查：素材审核标记与音效授权、音量、峰值对位',
  assert.match(lintDesign(ep,{peak:()=>.5}).errors.join(),/峰值/);
  ep.plan.sfx[0].volume=.6;assert.match(lintDesign(ep,{peak:()=>.1}).errors.join(),/音量/);
  ep.plan.sfx[0].volume=.2;ep.registry.assets[1].license='未知';assert.match(lintDesign(ep,{peak:()=>.1}).errors.join(),/CC0/);
+});
+test('画幅：按原片方向自动选择，可手动指定，非法值报错',()=>{
+ assert.equal(chooseAspect('auto',{width:1080,height:1920}),'9:16');
+ assert.equal(chooseAspect(undefined,{width:1920,height:1080}),'16:9');
+ assert.equal(chooseAspect('9:16',{width:1920,height:1080}),'9:16');
+ assert.throws(()=>chooseAspect('4:3',{width:1,height:1}),/画幅/);
+});
+test('两种画幅：检查用常量与渲染排版一致，图文占用框都在画布与安全区内、不压人物窗',()=>{
+ for(const aspect of ['9:16','16:9']){
+  const L=layoutFor(aspect),G=LAYOUT_CHECK[aspect];
+  assert.deepEqual(L.faceBox,G.faceBox);assert.deepEqual(L.overlayBox,G.overlayBox);assert.equal(L.subtitle.maxChars,G.maxChars);
+  const sub=[L.subtitle.x,L.subtitle.y,L.subtitle.width,90];
+  for(const kind of ['type','cards','sticker','band','compare','focus']){
+   for(const [x,y,w,h] of sceneBoxes(L,{kind})){
+    assert.ok(x>=0&&y>=0&&x+w<=L.W&&y+h<=L.H,`${aspect} ${kind} 越界`);
+    assert.ok(y+h+24<=sub[1],`${aspect} ${kind} 压字幕`);
+    for(const [px,py,pw,ph] of L.platform)assert.ok(!(x<px+pw&&x+w>px&&y<py+ph&&y+h>py),`${aspect} ${kind} 进入平台占用区`);
+    for(const shape of ['circle','rect']){const [dx,dy,dw,dh]=L.dock[shape];assert.ok(x+w+24<=dx-12||y>=dy+dh+12+24||y+h+24<=dy-12,`${aspect} ${kind} 与${shape}人物窗冲突`);}
+   }
+  }
+  const [ox,oy,ow,oh]=L.overlayBox,[fx,fy,fw,fh]=L.faceBox;assert.ok(!(ox<fx+fw&&ox+ow>fx&&oy<fy+fh&&oy+oh>fy),`${aspect} 真人包装压脸`);
+ }
+});
+test('横屏设计检查：真人包装避脸框按横屏计算',()=>{
+ const ep={plan:{meta:{duration:10,fps:30,aspect:'16:9'},captions:[{start:0,end:3,text:'先看生活品质',key:'品质'}],scenes:[{from:0,to:3,kind:'sticker',overlay:true,sourceText:'先看生活品质',pip:'hidden',items:[{text:'品质',at:1,sourceText:'品质'}]}]},registry:{assets:[]}};
+ assert.deepEqual(lintDesign(ep).errors,[]);
+ ep.plan.scenes[0].placement={x:700,y:-400,scale:1};assert.match(lintDesign(ep).errors.join(),/人脸/);
+});
+test('语义辅助元素：图标、序号、数字只从原文识别',()=>{
+ assert.equal(iconFor('通勤'),'transit');assert.equal(iconFor('物业水平'),'building');assert.equal(iconFor('随便说说'),undefined);
+ assert.equal(ordinalOf('第二看配套'),2);assert.equal(ordinalOf('先看生活品质'),undefined);
+ assert.equal(numberOf('准备三成').ratio,.3);assert.equal(numberOf('40分钟内').value,40);assert.equal(numberOf('40分钟内').ratio,undefined);assert.equal(numberOf('看居住'),undefined);
 });

@@ -18,7 +18,9 @@ export const T={display:(n:number)=>n<=4?112:n<=7?96:76,title:(n:number)=>n<=6?8
 export const UI_FONT='"PingFang SC","Noto Sans CJK SC","Noto Sans SC",sans-serif';
 export const CLAMP={extrapolateLeft:"clamp",extrapolateRight:"clamp"} as const;
 // 统一缓动：入场快进慢停，强调轻微回弹，位移两端缓，退场先慢后快。
+// SMOOTH：转场统一缓动（easeInOutCubic），两端速度为0，中点最快，交接帧落在中点。
+export const SMOOTH=(x:number)=>{const t=Math.max(0,Math.min(1,x));return t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;};
 export const EASE={out:Easing.bezier(.16,1,.3,1),back:Easing.bezier(.3,1.38,.55,1),move:Easing.bezier(.65,0,.35,1),exit:Easing.bezier(.55,0,.8,.3)};
-export const DUR={enter:.56,stagger:.045,focus:.42,exit:.34,glint:.8};
+export const DUR={enter:.56,stagger:.045,focus:.42,exit:.34,glint:.8,handoff:.5};
 export const enter=(t:number,at:number,d=DUR.enter,ease=EASE.out)=>interpolate(t,[at,at+d],[0,1],{...CLAMP,easing:ease});
 export const mix=(a:number,b:number,p:number)=>a+(b-a)*p;

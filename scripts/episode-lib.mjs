@@ -15,7 +15,10 @@ export function mediaInfo(file) {
   const fps=a/b;
   const duration=Number(video.duration || data.format.duration);
   if(!(fps>0&&fps<=120&&duration>0))throw Error('无法确认原片帧率或时长');
-  return {fps,duration,width:video.width,height:video.height,hasAudio:data.streams.some(s=>s.codec_type==='audio')};
+  // 手机竖拍常以横向编码加旋转标记，按显示方向计算宽高。
+  const rotation=Math.abs(Number(video.tags?.rotate ?? video.side_data_list?.find(s=>s.rotation!==undefined)?.rotation ?? 0))%180;
+  const [width,height]=rotation===90?[video.height,video.width]:[video.width,video.height];
+  return {fps,duration,width,height,hasAudio:data.streams.some(s=>s.codec_type==='audio')};
 }
 export function parseSrt(text) {
   const time=s=>{const [h,m,sec]=s.replace(',', '.').split(':').map(Number);return h*3600+m*60+sec;};
@@ -30,6 +33,14 @@ export function parseSrt(text) {
   if(!captions.length)throw Error('没有读取到 SRT 字幕');
   return captions;
 }
+// 画幅：9:16 竖屏 1080×1920 或 16:9 横屏 1920×1080。未指定时按原片显示方向：竖片竖屏、横片横屏。
+export const ASPECTS={'9:16':[1080,1920],'16:9':[1920,1080]};
+export function chooseAspect(requested,info){
+  if(requested&&requested!=='auto'){if(!ASPECTS[requested])throw Error('画幅只支持 9:16 或 16:9');return requested;}
+  return info.width>info.height?'16:9':'9:16';
+}
+// 与 templates/renderer/layout.ts 保持一致（portable.test.mjs 核对）。
+export const LAYOUT_CHECK={'9:16':{faceBox:[300,380,480,560],overlayBox:[64,1050,820,280],maxChars:13},'16:9':{faceBox:[640,90,640,640],overlayBox:[96,560,520,320],maxChars:22}};
 export const normalize=s=>String(s||'').replace(/[\p{P}\p{Z}\s]/gu,'').toLowerCase();
 export function removeSilentCaptions(captions, intervals) {
   return captions.filter(c=>{
@@ -62,6 +73,8 @@ export function validateEpisode(ep, info, transcript) {
   if(Math.abs(duration-info.duration)>1/fps+.02)fail('方案时长必须与完整原片一致');
   if(Math.abs(fps-info.fps)>.01)fail('方案帧率必须沿用原片帧率');
   if(!info.hasAudio)fail('原片没有音轨，请提供含原声的口播视频');
+  if(plan.meta.aspect!==undefined&&!ASPECTS[plan.meta.aspect])fail('meta.aspect 只支持 9:16 或 16:9');
+  if(plan.meta.backdrop!==undefined&&!['gradient','blur','image'].includes(plan.meta.backdrop))fail('meta.backdrop 只支持 gradient、blur、image');
   if(!Array.isArray(plan.captions)||!plan.captions.length)fail('请先转写或导入真实时间码字幕');
   if(!normalize(transcript))fail('缺少完整口播文案');
   const body=normalize(transcript), quote=(text,label)=>{if(!text||!body.includes(normalize(text)))fail(`${label}无法回溯完整原文：${text||'空'}`);};
@@ -105,19 +118,19 @@ export function peakOf(file) {
   for(let w=0;w<n;w++){let s=0,c=0;for(let k=Math.max(0,w-SMOOTH+1);k<=Math.min(n-1,w+SMOOTH-1);k++){s+=env[k];c++;}if(s/c>best){best=s/c;at=w;}}
   return (at*WIN+WIN/2)/SR;
 }
-export const DEFAULT_FACE_BOX=[300,380,480,560];
 const REVIEW_KEYS=['foreigners','rmb','flags','religious','textInImage'];
 const CTA=/关注|点赞|三连|转发|收藏|评论区|一键/;
 // 分镜阶段的设计静态检查：渲染前发现问题，不靠先渲染再看。返回 errors（阻止导出）与 warnings。
 export function lintDesign(ep, {peak=peakOf}={}) {
   const {plan,registry}=ep, errors=[], warnings=[], n=normalize;
-  const faceBox=plan.meta?.faceBox||DEFAULT_FACE_BOX;
+  const G=LAYOUT_CHECK[plan.meta?.aspect||'9:16']||LAYOUT_CHECK['9:16'];
+  const faceBox=plan.meta?.faceBox||G.faceBox;
   for(const [i,c] of (plan.captions||[]).entries()) {
     const label=`字幕${i+1}「${c.text}」`;
     if(/[\p{P}\p{S}]/u.test(c.text))errors.push(`${label}含标点；字幕不用标点，用空格分隔`);
     if(!c.key)errors.push(`${label}缺少重点词 key`);
     else if(!c.text.includes(c.key))errors.push(`${label}的重点词「${c.key}」不在字幕里`);
-    if(n(c.text).length>13)warnings.push(`${label}超过13字，导出时会拆成两段单行`);
+    if(n(c.text).length>G.maxChars)warnings.push(`${label}超过${G.maxChars}字，导出时会拆成两段单行`);
   }
   const overlap=(a,b)=>a[0]<b[0]+b[2]&&a[0]+a[2]>b[0]&&a[1]<b[1]+b[3]&&a[1]+a[3]>b[1];
   const events=[];
@@ -138,7 +151,7 @@ export function lintDesign(ep, {peak=peakOf}={}) {
       }
     }
     if(s.overlay) {
-      const p=s.placement||{x:0,y:0,scale:1},box=[64*p.scale+p.x,1050*p.scale+p.y,820*p.scale,280*p.scale];
+      const p=s.placement||{x:0,y:0,scale:1},[ox,oy,ow,oh]=G.overlayBox,box=[ox*p.scale+p.x,oy*p.scale+p.y,ow*p.scale,oh*p.scale];
       if(overlap(box,faceBox))errors.push(`${label}真人上的包装压到人脸区，向下移或改小`);
     }
   }
