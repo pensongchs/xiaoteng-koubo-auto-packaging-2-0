@@ -68,6 +68,8 @@ test('两种画幅：检查用常量与渲染排版一致，图文占用框都�
  for(const aspect of ['9:16','16:9']){
   const L=layoutFor(aspect),G=LAYOUT_CHECK[aspect];
   assert.deepEqual(L.faceBox,G.faceBox);assert.deepEqual(L.overlayBox,G.overlayBox);assert.equal(L.subtitle.maxChars,G.maxChars);
+  assert.deepEqual(L.hero,G.hero);assert.deepEqual([L.heading.x,L.heading.y,L.heading.w],G.heading.slice(0,3));assert.deepEqual(L.platform,G.platform);assert.deepEqual([L.subtitle.x,L.subtitle.y,L.subtitle.width],G.subtitle.slice(0,3));
+  for(const k of ['circle','rect'])assert.deepEqual(L.dock[k].slice(0,4),G.dock[k]);
   const sub=[L.subtitle.x,L.subtitle.y,L.subtitle.width,90];
   for(const kind of ['type','cards','sticker','band','compare','focus']){
    for(const [x,y,w,h] of sceneBoxes(L,{kind})){
@@ -129,4 +131,13 @@ test('大卡片占主体，轮播下标平滑推进',()=>{
  assert.equal(carouselIndex([0,2,4],2),1);
  assert.equal(carouselIndex([0,2,4],4),2);
  assert.ok(carouselIndex([0,2,4],1.65)>0&&carouselIndex([0,2,4],1.65)<1);
+});
+
+test('大卡片碰撞检测在规划阶段生效：压字幕、进平台区报错，压人物窗提示',()=>{
+ for(const aspect of ['9:16','16:9']){
+  const mk=placement=>({plan:{meta:{duration:10,fps:30,aspect},captions:[{start:0,end:3,text:'先看生活品质',key:'品质'}],scenes:[{from:0,to:3,kind:'type',sourceText:'先看生活品质',pip:'circle',placement,items:[{text:'品质',at:1,sourceText:'品质'}]}]},registry:{assets:[]}});
+  const base=lintDesign(mk()).errors.filter(e=>/大卡片|标题/.test(e));assert.deepEqual(base,[],aspect);
+  assert.match(lintDesign(mk({x:0,y:300,scale:1})).errors.join(),/字幕区|平台/);
+  assert.match(lintDesign(mk({x:0,y:-200,scale:1})).warnings.join()+lintDesign(mk({x:0,y:-200,scale:1})).errors.join(),/人物窗|平台|画布/);
+ }
 });

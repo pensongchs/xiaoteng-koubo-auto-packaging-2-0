@@ -81,11 +81,6 @@ const Reveal:React.FC<{text:string;t:number;at:number;fill?:string;style?:React.
 </span>;
 // 含数字的文字：整体揭示 + 数字计数；否则逐字揭示。
 const Words:React.FC<{text:string;t:number;at:number;fill?:string}>=({text,t,at,fill=INK_TEXT})=>numberOf(text)&&!(numberOf(text) as {chinese?:boolean}).chinese?<span style={{display:"inline-block",whiteSpace:"nowrap",opacity:enter(t,at,.3),transform:`translateY(${(1-enter(t,at))*.4}em)`}}><CountText text={text} t={t} at={at} fill={fill}/></span>:<Reveal text={text} t={t} at={at} fill={fill}/>;
-const Glint:React.FC<{t:number;at:number;radius?:number}>=({t,at,radius=R.card})=>{
-  const p=interpolate(t,[at,at+DUR.glint],[0,1],{...CLAMP,easing:EASE.move});
-  if(p<=0||p>=1)return null;
-  return <div style={{position:"absolute",inset:0,borderRadius:radius,overflow:"hidden",pointerEvents:"none",mixBlendMode:"screen"}}><div style={{position:"absolute",top:-40,bottom:-40,width:"46%",left:`${mix(-60,130,p)}%`,transform:"skewX(-18deg)",background:"linear-gradient(90deg,transparent,rgba(255,244,214,.34) 50%,transparent)"}}/></div>;
-};
 const Photo:React.FC<{image?:string;crop?:string;scale?:number;dy?:number;style?:React.CSSProperties}>=({image,crop,scale=1,dy=0,style})=> image?<Img src={mediaFile(image)} style={{width:"100%",height:"100%",objectFit:"cover",objectPosition:crop||"50% 50%",transform:`translate3d(0,${dy}px,0) scale(${scale})`,...style}}/>:<div style={{width:"100%",height:"100%",background:TEXTURE_BG,...style}}/>;
 // 实景媒体：有视频用视频（渲染时逐帧取画面），否则用图片；视频从镜头开始播放。
 const Media:React.FC<{image?:string;video?:string;from:number;videoStart?:number;t:number;crop?:string;scale?:number;dy?:number}>=({image,video,from,videoStart=0,t,crop,scale=1,dy=0})=>{

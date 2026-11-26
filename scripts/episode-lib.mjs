@@ -40,7 +40,10 @@ export function chooseAspect(requested,info){
   return info.width>info.height?'16:9':'9:16';
 }
 // 与 templates/renderer/layout.ts 保持一致（portable.test.mjs 核对）。
-export const LAYOUT_CHECK={'9:16':{faceBox:[300,380,480,560],overlayBox:[64,1050,820,280],maxChars:13},'16:9':{faceBox:[640,90,640,640],overlayBox:[96,560,520,320],maxChars:22}};
+// 与 templates/renderer/layout.ts 一致（测试核对）：大卡片主体框、标题框、人物窗停靠、平台占用区、字幕区。
+export const LAYOUT_CHECK={
+ '9:16':{W:1080,H:1920,faceBox:[300,380,480,560],overlayBox:[64,1050,820,280],maxChars:13,hero:[64,540,820,800],heading:[64,330,530,190],dock:{circle:[656,238,220,220],rect:[630,205,230,286]},platform:[[0,0,1080,180],[900,520,180,1080],[0,1550,1080,370]],subtitle:[180,1410,720,90]},
+ '16:9':{W:1920,H:1080,faceBox:[640,90,640,640],overlayBox:[96,560,520,320],maxChars:22,hero:[96,260,1360,640],heading:[96,116,900,150],dock:{circle:[1580,110,240,240],rect:[1556,92,280,350]},platform:[[0,0,1920,60],[0,1010,1920,70]],subtitle:[360,930,1200,90]}};
 export const normalize=s=>String(s||'').replace(/[\p{P}\p{Z}\s]/gu,'').toLowerCase();
 export function removeSilentCaptions(captions, intervals) {
   return captions.filter(c=>{
@@ -165,13 +168,24 @@ export function lintDesign(ep, {peak=peakOf,blue=blueRatio}={}) {
         if(b.includes(a)&&a.length/b.length>=.8)errors.push(`${label}「${x.text}」与同屏字幕「${c.text}」重复；包装只摘关键词`);
       }
     }
+    const p=s.placement||{x:0,y:0,scale:1},move=([x,y,w,h])=>[x*p.scale+p.x,y*p.scale+p.y,w*p.scale,h*p.scale];
     if(s.overlay) {
-      const p=s.placement||{x:0,y:0,scale:1},[ox,oy,ow,oh]=G.overlayBox,box=[ox*p.scale+p.x,oy*p.scale+p.y,ow*p.scale,oh*p.scale];
+      const box=move(G.overlayBox);
       if(overlap(box,faceBox))errors.push(`${label}真人上的包装压到人脸区，向下移或改小`);
+    } else {
+      // 大卡片碰撞检测（规划阶段）：不出画布、不压字幕区与平台占用区；与人物窗相交时人物窗会被隐藏，给出提示。
+      const sub=plan.meta?.subtitle?[plan.meta.subtitle.x,plan.meta.subtitle.y,plan.meta.subtitle.width,90]:G.subtitle;
+      for(const [name,box] of [['大卡片',move(G.hero)],['标题',move(G.heading)]]){
+        if(box[0]<0||box[1]<0||box[0]+box[2]>G.W||box[1]+box[3]>G.H)errors.push(`${label}${name}超出画布`);
+        if(overlap(box,[sub[0],sub[1]-24,sub[2],sub[3]+24]))errors.push(`${label}${name}压到字幕区`);
+        if(G.platform.some(z=>overlap(box,z)))errors.push(`${label}${name}进入平台占用区（顶部/右侧按钮/底部文案）`);
+        if(s.pip==='circle'||s.pip==='rect'){const [dx,dy,dw,dh]=G.dock[s.pip],x=s.presenter?.x??dx,y=s.presenter?.y??dy;
+          if(overlap(box,[x-36,y-36,dw+72,dh+72]))warnings.push(`${label}${name}与人物窗相交，导出时人物窗会隐藏；挪开图文或人物窗`);}
+      }
     }
   }
   const assets=new Map((registry.assets||[]).map(a=>[a.id,a])), byFile=new Map((registry.assets||[]).map(a=>[a.file,a]));
-  const used=new Set([...(plan.scenes||[]).flatMap(s=>[s.assetId,...(s.items||[]).map(i=>i.assetId)]),byFile.get(plan.background)?.id].filter(Boolean));
+  const used=new Set([...(plan.scenes||[]).flatMap(s=>[s.assetId,...(s.items||[]).map(i=>i.assetId),...(s.slides||[]).map(i=>i.assetId)]),byFile.get(plan.background)?.id].filter(Boolean));
   // 画面充实度与色调（规划阶段）：实景镜头占比、铺底实景是否偏蓝、没有实景的纯文字镜头。
   const stats=footageStats(plan);
   if(!plan.background&&!['texture','gradient','blur'].includes(plan.meta?.backdrop))warnings.push('没有铺底实景（plan.background），背景会退回暖黑质感底；建议按文案找一张城市/楼盘实景');
