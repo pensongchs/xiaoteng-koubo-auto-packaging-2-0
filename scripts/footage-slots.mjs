@@ -18,10 +18,10 @@ export function slotsFor(plan){
   for(const [i,s] of (plan.scenes||[]).entries()){
     const at=`scenes[${i}]`,q=queryFor([s.title,s.sourceText,...(s.items||[]).map(x=>x.sourceText)].join(' '));
     if(s.overlay){slots.push({target:at,slot:'真人全屏（不配实景，保持人脸）',type:'none',query:'',filled:true});continue;}
-    if(s.kind==='cards')(s.items||[]).forEach((x,k)=>slots.push({target:`${at}.items[${k}]`,slot:'卡片内实景视频',type:'video',query:queryFor(x.text+x.sourceText),filled:!!x.video}));
-    else if(s.kind==='band')slots.push({target:at,slot:'素材带实景视频',type:'video',query:q,filled:!!s.video});
-    else if(s.kind==='focus')slots.push({target:at,slot:'全屏实景插段（人物窗画中画）',type:'video',query:q,filled:!!s.video});
-    else if(s.kind==='type')slots.push({target:at,slot:'配图区实景（竖屏下方条/横屏右侧框）',type:'video',query:q,filled:!!(s.image||s.video)});
+    if(s.kind==='cards'){(s.items||[]).forEach((x,k)=>slots.push({target:`${at}.items[${k}]`,slot:'轮播/大卡实景视频',type:'video',query:queryFor(x.text+x.sourceText),filled:!!(x.video||x.image)}));(s.slides||[]).forEach((x,k)=>slots.push({target:`${at}.slides[${k}]`,slot:'轮播补充实景图',type:'photo',query:queryFor(x.text||s.sourceText),filled:!!x.image}));}
+    else if(s.kind==='band'){slots.push({target:at,slot:'隧道/轮播主实景视频',type:'video',query:q,filled:!!s.video});(s.slides?.length?s.slides:[{},{},{}]).forEach((x,k)=>slots.push({target:`${at}.slides[${k}]`,slot:'轮播补充实景图（3–5张，透视卡片）',type:'photo',query:queryFor(x.text||s.sourceText),filled:!!(x.image||x.video)}));}
+    else if(s.kind==='focus')slots.push({target:at,slot:'媒体大卡内实景视频',type:'video',query:q,filled:!!(s.video||s.image)});
+    else if(s.kind==='type')slots.push({target:at,slot:'数据大卡内主实景（视频优先）',type:'video',query:q,filled:!!(s.image||s.video)});
     else if(s.kind==='compare')(s.items||[]).forEach((x,k)=>slots.push({target:`${at}.items[${k}]`,slot:k?'对照新观点卡内实景':'对照旧观点卡内实景（去色）',type:'photo',query:queryFor(x.text+x.sourceText),filled:!!x.image}));
     else slots.push({target:at,slot:'贴纸镜头可配画中画实景',type:'photo',query:q,filled:!!s.image});
   }

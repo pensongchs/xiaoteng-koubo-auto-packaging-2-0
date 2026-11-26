@@ -57,8 +57,9 @@ reg.assets=[...reg.assets.filter(a=>a.id!==o.id),entry];await writeFile(regFile,
 if(o.target){
   if(o.target==='background')plan.background=img;
   else{
-    const m=o.target.match(/^scenes\[(\d+)\](?:\.items\[(\d+)\])?$/);if(!m)throw Error('--target 形如 background、scenes[2] 或 scenes[1].items[0]');
-    const node=m[2]!==undefined?plan.scenes[+m[1]].items[+m[2]]:plan.scenes[+m[1]];
+    const m=o.target.match(/^scenes\[(\d+)\](?:\.(items|slides)\[(\d+)\])?$/);if(!m)throw Error('--target 形如 background、scenes[2]、scenes[1].items[0] 或 scenes[4].slides[0]');
+    const sc=plan.scenes[+m[1]];let node;
+    if(m[2]){const arr=sc[m[2]]||(sc[m[2]]=[]);while(arr.length<=+m[3])arr.push({});node=arr[+m[3]];}else node=sc;
     const [object,action,environment,mood]=(o.reason||'').split('|');
     if(!mood)throw Error('放进镜头需要 --reason "主体|动作|环境|情绪"（四项语义匹配说明）');
     Object.assign(node,{assetId:o.id,image:img,matchReason:{object,action,environment,mood}});

@@ -5,6 +5,8 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {parseSrt,logicalPath,validateEpisode,removeSilentCaptions,lintDesign,chooseAspect,LAYOUT_CHECK} from './episode-lib.mjs';
 import {layoutFor,sceneBoxes} from '../templates/renderer/layout.ts';
+import {carouselIndex} from '../templates/renderer/design.ts';
+
 import {MG_LIBRARY,iconFor,mgFor,mgPicks,numberOf,ordinalOf} from '../templates/renderer/semantics.ts';
 import {slotsFor} from './footage-slots.mjs';
 import {createMediaServer} from './media-server.mjs';
@@ -105,13 +107,26 @@ test('语义：否定语境不配图标，MG 按原文自动选用',()=>{
 });
 test('实景槽位与充实度检查：每镜列出实景位置，实景不足、铺底偏蓝在规划阶段报出',()=>{
  const plan={meta:{duration:10,fps:30},captions:[{start:0,end:3,text:'先看生活品质',key:'品质'}],scenes:[{from:0,to:3,kind:'type',title:'品质',sourceText:'先看生活品质',pip:'circle',items:[{text:'品质',at:1,sourceText:'品质'}]},{from:3,to:6,kind:'cards',sourceText:'第一看通勤',pip:'rect',items:[{text:'通勤',at:3.5,sourceText:'第一看通勤'}]},{from:6,to:9,kind:'focus',sourceText:'楼道和电梯',pip:'rect',items:[]}]};
- const slots=slotsFor(plan);assert.deepEqual(slots.map(s=>s.slot.slice(0,4)),['铺底实景','配图区实','卡片内实','全屏实景']);assert.ok(slots.every(s=>!s.filled));
+ const slots=slotsFor(plan);assert.deepEqual(slots.map(s=>s.slot.slice(0,4)),['铺底实景','数据大卡','轮播/大','媒体大卡']);assert.ok(slots.every(s=>!s.filled));
  const ep={plan,registry:{assets:[{id:'bg',file:'img/bg.jpg',review:{foreigners:false,rmb:false,flags:false,religious:false,textInImage:false}}]},assetPaths:new Map([['img/bg.jpg','/x.jpg']])};
  assert.match(lintDesign(ep).warnings.join(),/实景镜头只占0%/);assert.match(lintDesign(ep).warnings.join(),/铺底实景/);
  plan.background='img/bg.jpg';assert.match(lintDesign(ep,{blue:()=>.6}).errors.join(),/偏蓝/);assert.deepEqual(lintDesign(ep,{blue:()=>.1}).errors,[]);
 });
 test('画面无装饰线条：网格、细框、角标、水印数字、进度点线已移除',async()=>{
  const {readFile}=await import('node:fs/promises');
- for(const f of ['ornaments.tsx','EditorialRenderer.tsx','mg.tsx']){const s=await readFile(new URL(`../templates/renderer/${f}`,import.meta.url),'utf8');
+ for(const f of ['ornaments.tsx','EditorialRenderer.tsx','mg.tsx','cards.tsx']){const s=await readFile(new URL(`../templates/renderer/${f}`,import.meta.url),'utf8');
   assert.doesNotMatch(s,/Watermark|StrokeFrame|CornerTicks|Progress|repeating-linear-gradient|data-layout="(grid|frame|ticks)"/,f);}
+});
+
+test('大卡片占主体，轮播下标平滑推进',()=>{
+ for(const aspect of ['9:16','16:9']){
+  const L=layoutFor(aspect),[x,y,w,h]=L.hero;
+  assert.ok(w>=L.W*.7&&h>=(aspect==='9:16'?700:500),`${aspect} 大卡不够大`);
+  assert.deepEqual(L.boxes.type[0],L.hero);
+  assert.ok(L.carousel.w>400&&L.carousel.h>400);
+ }
+ assert.equal(carouselIndex([0,2,4],0),0);
+ assert.equal(carouselIndex([0,2,4],2),1);
+ assert.equal(carouselIndex([0,2,4],4),2);
+ assert.ok(carouselIndex([0,2,4],1.65)>0&&carouselIndex([0,2,4],1.65)<1);
 });

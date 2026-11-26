@@ -58,7 +58,7 @@ export async function loadEpisode(directory) {
   const registry=await json(path.join(dir,'assets/index.json'));
   const assetPaths=new Map();
   for(const [file,value] of Object.entries(local.assets||{}))assetPaths.set(logicalPath(file),path.resolve(dir,value));
-  const files=new Set([plan.meta.font||'fonts/AlibabaPuHuiTi-Black.woff2', plan.background,plan.music?.file,...(plan.sfx||[]).map(s=>s.file),...(plan.scenes||[]).flatMap(s=>[s.image,s.video,...(s.items||[]).flatMap(i=>[i.image,i.video])])].filter(Boolean));
+  const files=new Set([plan.meta.font||'fonts/AlibabaPuHuiTi-Black.woff2', plan.background,plan.music?.file,...(plan.sfx||[]).map(s=>s.file),...(plan.scenes||[]).flatMap(s=>[s.image,s.video,...(s.items||[]).flatMap(i=>[i.image,i.video]),...(s.slides||[]).flatMap(i=>[i.image,i.video])])].filter(Boolean));
   for(const file of files) {
     logicalPath(file);
     if(!assetPaths.has(file))assetPaths.set(file,path.join(dir,'public',file));

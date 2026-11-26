@@ -12,9 +12,9 @@ export const TEXTURE_BG="radial-gradient(1000px 760px at 14% 8%,rgba(232,194,122
 export const GRAIN=`url("data:image/svg+xml;utf8,${encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='260' height='260'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1 0 0 0 0 .94 0 0 0 0 .82 0 0 0 .9 -.25'/></filter><rect width='100%' height='100%' filter='url(#n)'/></svg>")}")`;
 // 卡片材质：烟熏暖玻璃、黑金、暖白纸。只在描边、数字和小面积提亮。
 export const SURFACE={
-  glass:{background:"linear-gradient(158deg,rgba(66,58,48,.86) 0%,rgba(34,30,25,.9) 55%,rgba(20,17,14,.93) 100%)",border:"1.5px solid rgba(255,236,200,.16)",boxShadow:"0 30px 60px -18px rgba(0,0,0,.7),0 10px 22px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,244,225,.16)"},
-  gold:{background:"linear-gradient(158deg,rgba(78,66,46,.94) 0%,rgba(38,33,25,.96) 55%,rgba(20,18,14,.97) 100%)",border:"1.5px solid rgba(232,194,122,.55)",boxShadow:"0 30px 60px -18px rgba(0,0,0,.7),0 0 36px rgba(232,194,122,.16),inset 0 1px 0 rgba(255,240,205,.28)"},
-  paper:{background:"linear-gradient(150deg,#FFFCF5 0%,#F3EBDC 60%,#E4D8C2 100%)",border:"1.5px solid rgba(255,255,255,.9)",boxShadow:"0 26px 50px -16px rgba(0,0,0,.6),0 8px 18px rgba(0,0,0,.28),inset 0 -2px 0 rgba(120,96,60,.12)"},
+  glass:{background:"linear-gradient(158deg,rgba(66,58,48,.86) 0%,rgba(34,30,25,.9) 55%,rgba(20,17,14,.93) 100%)",boxShadow:"0 30px 60px -18px rgba(0,0,0,.7),0 10px 22px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,244,225,.18)"},
+  gold:{background:"linear-gradient(158deg,rgba(78,66,46,.94) 0%,rgba(38,33,25,.96) 55%,rgba(20,18,14,.97) 100%)",boxShadow:"0 30px 60px -18px rgba(0,0,0,.7),0 0 36px rgba(232,194,122,.16),inset 0 1px 0 rgba(255,240,205,.28)"},
+  paper:{background:"linear-gradient(150deg,#FFFCF5 0%,#F3EBDC 60%,#E4D8C2 100%)",boxShadow:"0 26px 50px -16px rgba(0,0,0,.6),0 8px 18px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.7),inset 0 -2px 0 rgba(120,96,60,.12)"},
 } as const;
 export const R={card:26,chip:16,pill:999};
 // 1080×1920 字号阶梯：展示 112/96/76，标题 80/68，卡片 54，标签 28，字幕 48。
@@ -28,3 +28,9 @@ export const EASE={out:Easing.bezier(.16,1,.3,1),back:Easing.bezier(.3,1.38,.55,
 export const DUR={enter:.56,stagger:.045,focus:.42,exit:.34,glint:.8,handoff:.5};
 export const enter=(t:number,at:number,d=DUR.enter,ease=EASE.out)=>interpolate(t,[at,at+d],[0,1],{...CLAMP,easing:ease});
 export const mix=(a:number,b:number,p:number)=>a+(b-a)*p;
+// 轮播焦点下标：随各张出场点用 SMOOTH 推进，两端速度为 0。
+export const carouselIndex=(ats:number[],t:number,dur=.7)=>{
+  let k=0;for(let i=1;i<ats.length;i++)k+=SMOOTH((t-(ats[i]-dur))/dur);
+  return Math.min(Math.max(0,k),Math.max(0,ats.length-1));
+};
+

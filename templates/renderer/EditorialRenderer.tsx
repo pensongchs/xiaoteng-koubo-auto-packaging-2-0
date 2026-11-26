@@ -5,7 +5,7 @@ import {C,CLAMP,DUR,EASE,GOLD_TEXT,GRAIN,INK_TEXT,R,SMOOTH,SURFACE,T,TEXTURE_BG,
 import {Layout,layoutFor,sceneBoxes} from "./layout";
 import {MgDef,iconFor,mgFor,mgPicks,numberOf,ordinalOf} from "./semantics";
 import {Ambient,Badge,CountText,Foreground,Icon,Ring} from "./ornaments";
-import {Balance,Mark,MgTile} from "./mg";
+import {CompareHero,DataHero,DepthTunnel,ImageCarousel,MediaHero,QuoteBar,Slide,carouselIndex} from "./cards";
 
 const fonts=new Map<string,Promise<void>>();
 function useLocalFont(url:string){
@@ -18,7 +18,7 @@ function useLocalFont(url:string){
 }
 export type Placement={x:number;y:number;scale:number};
 type Item={text:string;at:number;label?:string;assetId?:string;image?:string;video?:string;videoStart?:number;crop?:string;sourceText:string};
-export type EditorialScene={from:number;to:number;kind:"type"|"cards"|"sticker"|"band"|"compare"|"focus";title?:string;accent?:string;sourceText:string;pip:"circle"|"rect"|"hidden";overlay?:boolean;assetId?:string;image?:string;video?:string;videoStart?:number;crop?:string;items:Item[];summary?:Item;placement?:Placement;presenter?:{x:number;y:number}};
+export type EditorialScene={from:number;to:number;kind:"type"|"cards"|"sticker"|"band"|"compare"|"focus";title?:string;accent?:string;sourceText:string;pip:"circle"|"rect"|"hidden";overlay?:boolean;assetId?:string;image?:string;video?:string;videoStart?:number;crop?:string;items:Item[];summary?:Item;placement?:Placement;presenter?:{x:number;y:number};slides?:Slide[]};
 export type EditorialPlan={meta:{title?:string;fps:number;duration:number;font?:string;aspect?:"9:16"|"16:9";backdrop?:"auto"|"scene"|"texture"|"blur"|"gradient"|"image";subtitle?:{x:number;y:number;width:number};faceBox?:number[]};background?:string;scenes:EditorialScene[];captions:{start:number;end:number;text:string;key?:string}[];music?:{file:string;volume:number};sfx?:{at:number;file:string;volume:number}[]};
 export {layoutFor,sceneBoxes};
 export function createEditorialRenderer(plan:EditorialPlan, sourceUrl="http://127.0.0.1:4342/source.mp4", assetBase?:string){
@@ -86,21 +86,31 @@ const Glint:React.FC<{t:number;at:number;radius?:number}>=({t,at,radius=R.card})
   if(p<=0||p>=1)return null;
   return <div style={{position:"absolute",inset:0,borderRadius:radius,overflow:"hidden",pointerEvents:"none",mixBlendMode:"screen"}}><div style={{position:"absolute",top:-40,bottom:-40,width:"46%",left:`${mix(-60,130,p)}%`,transform:"skewX(-18deg)",background:"linear-gradient(90deg,transparent,rgba(255,244,214,.34) 50%,transparent)"}}/></div>;
 };
-const Photo:React.FC<{image:string;crop?:string;scale?:number;dy?:number;style?:React.CSSProperties}>=({image,crop,scale=1,dy=0,style})=> <Img src={mediaFile(image)} style={{width:"100%",height:"100%",objectFit:"cover",objectPosition:crop||"50% 50%",transform:`translate3d(0,${dy}px,0) scale(${scale})`,...style}}/>;
+const Photo:React.FC<{image?:string;crop?:string;scale?:number;dy?:number;style?:React.CSSProperties}>=({image,crop,scale=1,dy=0,style})=> image?<Img src={mediaFile(image)} style={{width:"100%",height:"100%",objectFit:"cover",objectPosition:crop||"50% 50%",transform:`translate3d(0,${dy}px,0) scale(${scale})`,...style}}/>:<div style={{width:"100%",height:"100%",background:TEXTURE_BG,...style}}/>;
 // 实景媒体：有视频用视频（渲染时逐帧取画面），否则用图片；视频从镜头开始播放。
 const Media:React.FC<{image?:string;video?:string;from:number;videoStart?:number;t:number;crop?:string;scale?:number;dy?:number}>=({image,video,from,videoStart=0,t,crop,scale=1,dy=0})=>{
-  if(!video)return <Photo image={image!} crop={crop} scale={scale} dy={dy}/>;
+  if(!video)return <Photo image={image} crop={crop} scale={scale} dy={dy}/>;
   const st:React.CSSProperties={width:"100%",height:"100%",objectFit:"cover",objectPosition:crop||"50% 50%",transform:`translate3d(0,${dy}px,0) scale(${scale})`};
   const still=frameSource(video,Math.max(0,t-from)+videoStart);
   return still?<Img src={still} style={st}/>:<Sequence from={Math.round(from*plan.meta.fps)} premountFor={plan.meta.fps} style={{width:"100%",height:"100%",overflow:"hidden"}}><Html5Video muted pauseWhenBuffering src={mediaFile(video)} trimBefore={Math.round(videoStart*plan.meta.fps)} style={st}/></Sequence>;
 };
-const Chip:React.FC<{children:React.ReactNode;tone?:"gold"|"dim";style?:React.CSSProperties}>=({children,tone="dim",style})=> <div style={{display:"inline-flex",alignItems:"center",gap:10,padding:"7px 16px 8px",borderRadius:R.pill,fontFamily:UI_FONT,fontWeight:700,fontSize:fs(T.label),letterSpacing:2,color:tone==="gold"?C.gold:C.inkDim,background:tone==="gold"?"rgba(232,194,122,.12)":"rgba(255,255,255,.06)",border:`1px solid ${tone==="gold"?"rgba(232,194,122,.42)":"rgba(255,255,255,.14)"}`,...style}}>{children}</div>;
-const IconDisc:React.FC<{name:ReturnType<typeof iconFor>;t:number;at:number;size?:number;style?:React.CSSProperties}>=({name,t,at,size=64,style})=>name?<div style={{width:size,height:size,borderRadius:size/2,display:"grid",placeItems:"center",background:"rgba(18,15,12,.55)",border:"1.5px solid rgba(232,194,122,.45)",boxShadow:"0 10px 24px rgba(0,0,0,.4)",opacity:enter(t,at,.3),transform:`scale(${mix(.6,1,enter(t,at,.55,EASE.back))})`,flexShrink:0,...style}}><Icon name={name} t={t} at={at+.05} size={size*.56}/></div>:null;
+const Chip:React.FC<{children:React.ReactNode;tone?:"gold"|"dim";style?:React.CSSProperties}>=({children,tone="dim",style})=> <div style={{display:"inline-flex",alignItems:"center",gap:10,padding:"7px 16px 8px",borderRadius:R.pill,fontFamily:UI_FONT,fontWeight:700,fontSize:fs(T.label),letterSpacing:2,color:tone==="gold"?C.gold:C.inkDim,background:tone==="gold"?"rgba(232,194,122,.16)":"rgba(255,255,255,.08)",...style}}>{children}</div>;
+const IconDisc:React.FC<{name:ReturnType<typeof iconFor>;t:number;at:number;size?:number;style?:React.CSSProperties}>=({name,t,at,size=64,style})=>name?<div style={{width:size,height:size,borderRadius:size/2,display:"grid",placeItems:"center",background:"rgba(18,15,12,.55)",boxShadow:"0 10px 24px rgba(0,0,0,.4)",opacity:enter(t,at,.3),transform:`scale(${mix(.6,1,enter(t,at,.55,EASE.back))})`,flexShrink:0,...style}}><Icon name={name} t={t} at={at+.05} size={size*.56}/></div>:null;
 
 // MG 信息块组：按本镜文字自动挑选（semantics.ts MG_LIBRARY），错峰弹入；不加字，数值只读原文。
 const picksOf=(texts:(string|undefined)[],max:number,skip:string[]=[])=>mgPicks(texts,max,skip);
 const sceneTexts=(scene:EditorialScene)=>[...scene.items.map(i=>i.text),scene.title,...scene.items.map(i=>i.sourceText),scene.sourceText];
-const MgCluster:React.FC<{defs:MgDef[];t:number;at:number;size:number;text?:string;dir?:"row"|"column";style?:React.CSSProperties}>=({defs,t,at,size,text,dir="row",style})=>defs.length?<div data-layout="mg-cluster" style={{display:"flex",flexDirection:dir,gap:Math.round(size*.12),...style}}>{defs.map((d,i)=><MgTile key={d.id} def={d} t={t} at={at+i*.18} size={size} text={text}/>)}</div>:null;
+const asSlide=(x:{text?:string;image?:string;video?:string;videoStart?:number;crop?:string;at?:number;sourceText?:string;label?:string},at:number):Slide=>({text:x.text,image:x.image,video:x.video,videoStart:x.videoStart,crop:x.crop,at,sourceText:x.sourceText,label:x.label});
+const sceneMedia=(scene:EditorialScene):Slide=>({image:scene.image||plan.background,video:scene.video,videoStart:scene.videoStart,crop:scene.crop,at:contentStart(scene),text:scene.items.at(-1)?.text});
+// 轮播片：子项有实景的用子项；否则用镜头级实景。额外 slides 按时间均匀插在本镜内。
+const carouselSlides=(scene:EditorialScene)=>{
+  const start=contentStart(scene),out:Slide[]=[],seen=new Set<string>();
+  const add=(s:Slide)=>{const k=s.video||s.image;if(!k||seen.has(k))return;seen.add(k);out.push({...s,at:s.at??start+.25});};
+  scene.items.filter(it=>it.image||it.video).forEach(it=>add(asSlide(it,itemAt(scene,scene.items.indexOf(it)))));
+  (scene.slides||[]).filter(s=>s.image||s.video).forEach(s=>add(asSlide(s,s.at??start+.25)));
+  if(!out.length)add(sceneMedia(scene));
+  return out.sort((a,b)=>a.at-b.at);
+};
 // 标题：相邻接力时金色短条常驻不动，旧标题向上滚出、新标题从下滚入，交接在分界点。
 const Heading:React.FC<{scene:EditorialScene;t:number}>=({scene,t})=>{
   if(!scene.title&&!scene.accent)return null;
@@ -117,124 +127,43 @@ const Heading:React.FC<{scene:EditorialScene;t:number}>=({scene,t})=>{
   </div>;
 };
 const ImageCards:React.FC<{scene:EditorialScene;t:number}>=({scene,t})=>{
-  const n=scene.items.length,{x,y,w:cw,gap}=L.cards,h=scene.summary?L.cards.h:L.cards.hFull,w=(cw-gap*(n-1))/n,mg=mgFor(scene);
-  return <>
-    <div style={{position:"absolute",left:x,top:y,width:cw,height:h,perspective:1600}}>
-      {scene.items.map((item,i)=>{
-        const at=itemAt(scene,i);if(t<at)return null;
-        const p=enter(t,at,.62,EASE.back),o=enter(t,at,.32),next=scene.items[i+1],focus=next?1-enter(t,itemAt(scene,i+1),DUR.focus,EASE.move):1;
-        const end=contentEnd(scene),ex=relayOut.has(scene)?0:interpolate(t,[end-.44+i*.06,end-.1+i*.06],[0,1],{...CLAMP,easing:EASE.exit});
-        const lift=focus*18-ex*46,scale=mix(.965,1.02,focus)*mix(.9,1,p)*(1-ex*.06),icon=iconFor(item.text,item.sourceText);
-        return <div key={i} data-layout="photo-card" style={{position:"absolute",left:i*(w+gap),top:0,width:w,height:h,borderRadius:R.card,overflow:"hidden",...SURFACE.glass,border:`2px solid ${interpolateColors(focus,[0,1],["rgba(196,216,246,.16)","rgba(232,194,122,.85)"])}`,boxShadow:`${SURFACE.glass.boxShadow},0 0 ${focus*42}px rgba(232,194,122,${.22*focus})`,opacity:o,transform:`translate3d(0,${(1-p)*90-lift}px,0) rotateX(${(1-p)*16}deg) scale(${scale})`,transformOrigin:"50% 100%"}}>
-          <div style={{position:"absolute",inset:-30,filter:`brightness(${mix(.7,1,focus)}) saturate(${mix(.65,1,focus)})`}}><Media image={item.image} video={item.video} videoStart={item.videoStart} from={scene.from} t={t} crop={item.crop} scale={1.1-enter(t,at,5,EASE.move)*.06} dy={(1-p)*-60+focus*-10}/></div>
-          <div style={{position:"absolute",inset:0,background:"linear-gradient(180deg,rgba(14,11,8,.28) 0%,rgba(14,11,8,0) 22%,rgba(14,11,8,0) 46%,rgba(14,11,8,.6) 72%,rgba(14,11,8,.94) 100%)"}}/>
-          <div style={{position:"absolute",left:20,top:20}}><Badge n={ordinalOf(item.sourceText)||i+1} t={t} at={at+.1} size={fs(52)}/></div>
-          {item.video&&<div style={{position:"absolute",right:18,bottom:18,display:"flex",gap:4,alignItems:"flex-end",opacity:.85}}>{[0,1,2].map(k=><div key={k} style={{width:4,height:8+6*Math.abs(Math.sin(t*5+k*1.3)),borderRadius:2,background:C.goldHi}}/>)}</div>}
-          {(()=>{const d=picksOf([item.text,item.sourceText],1,["podium","checklist"])[0];return d?<MgTile def={d} t={t} at={at+.3} size={fs(L.aspect==="16:9"?136:128)} text={item.text} style={{position:"absolute",right:14,top:14}}/>:icon&&<IconDisc name={icon} t={t} at={at+.25} size={fs(60)} style={{position:"absolute",right:18,top:16}}/>;})()}
-          <div style={{position:"absolute",left:24,right:16,bottom:40,fontSize:fs(T.card(item.text.length)),lineHeight:1.1}}><Words text={item.text} t={t} at={at+.12} fill={focus>.5?GOLD_TEXT:INK_TEXT}/></div>
-        </div>;
-      })}
-    </div>
-    {scene.summary&&t>=scene.summary.at&&<div data-layout="verdict" style={{position:"absolute",left:x,top:L.cards.summaryY,display:"flex",alignItems:"center",gap:18,padding:"12px 28px 14px 22px",borderRadius:R.chip,...SURFACE.glass,opacity:enter(t,scene.summary.at,.3),transform:`translateY(${(1-enter(t,scene.summary.at))*24}px)`}}><div style={{fontSize:fs(46)}}><Words text={scene.summary.text} t={t} at={scene.summary.at+.05} fill={GOLD_TEXT}/></div></div>}
-  </>;
-};
-const TypeSide:React.FC<{scene:EditorialScene;t:number;box:number[];image?:string;video?:string}>=({scene,t,box:[x,y,w,h],image,video})=>{
-  const at=contentStart(scene)+.25,p=enter(t,at,.8,EASE.move),land=L.aspect==="16:9",defs=picksOf(sceneTexts(scene),land?2:3),size=fs(land?190:180);
-  return <div data-layout="type-side" style={{position:"absolute",left:x,top:y,width:w,height:h}}>
-    <div style={{position:"absolute",inset:0,borderRadius:R.card,overflow:"hidden",boxShadow:SURFACE.glass.boxShadow,clipPath:`inset(0 0 ${(1-p)*100}% 0 round ${R.card}px)`}}>
-      <div style={{position:"absolute",inset:-24,transform:`scale(${mix(1.12,1.02,enter(t,at,scene.to-scene.from,EASE.move))})`,filter:"saturate(.85) sepia(.12)"}}><Media image={image} video={video} videoStart={scene.videoStart} from={scene.from} t={t} crop={scene.crop}/></div>
-      <div style={{position:"absolute",inset:0,background:land?"linear-gradient(180deg,rgba(14,11,8,0) 35%,rgba(14,11,8,.8) 100%)":"linear-gradient(90deg,rgba(14,11,8,0) 25%,rgba(14,11,8,.78) 100%)"}}/>
-      <Glint t={t} at={at+.5}/>
-    </div>
-    <MgCluster defs={defs} t={t} at={at+.45} size={size} text={scene.items.map(i=>i.text).join(" ")} style={{position:"absolute",right:land?(w-(size*2+size*.12))/2:18,bottom:land?20:(h-size)/2}}/>
-  </div>;
+  const slides=carouselSlides(scene),defFor=(sl:Slide)=>picksOf([sl.text,sl.sourceText],1,["podium"])[0];
+  if(slides.filter(s=>s.image||s.video).length>=2)return <ImageCarousel L={L} fs={fs} t={t} from={scene.from} Media={Media} slides={slides} Words={Words} defFor={defFor}/>;
+  // 只有一张实景时退回一张媒体大卡，避免再摊成小方块。
+  const last=scene.items.at(-1);
+  return <MediaHero L={L} fs={fs} t={t} at={contentStart(scene)} from={scene.from} Media={Media} media={sceneMedia(scene)} text={last?.text} def={picksOf(sceneTexts(scene),1)[0]} Words={Words}/>;
 };
 const TypeScene:React.FC<{scene:EditorialScene;t:number}>=({scene,t})=>{
-  const [bx,by,bw,bh]=scene.overlay?L.overlayBox:L.type;
-  const sizes=scene.items.map(item=>Math.round(fs(T.display(item.text.length))*(scene.overlay?1:L.typeScale)));
-  const blockH=sizes.reduce((s,v)=>s+v*1.24+20,0),land=L.aspect==="16:9";
-  // 配图区：竖屏文字靠上、下方补实景条；横屏文字在左、右侧补实景框。素材取本镜 image/video，没有则用全片铺底实景。
-  const sideImg=scene.image||plan.background,sideVid=scene.video,[sx,sy,sw,sh]=L.typeSide;
-  const stripTop=land?sy:Math.max(sy,by+40+blockH+30),stripH=land?sh:by+bh-stripTop,side=!scene.overlay&&!!(sideImg||sideVid)&&stripH>=200;
-  const top=scene.overlay?by:side&&!land?by+40:by+Math.max(0,(bh-blockH)*.42);
-  return <>{side&&<TypeSide scene={scene} t={t} box={[sx,stripTop,sw,stripH]} image={sideImg} video={sideVid}/>}<div data-layout="type" style={{position:"absolute",left:bx,top,width:side&&land?L.typeTextW:bw}}>
-    {scene.items.map((item,i)=>{
-      const at=itemAt(scene,i);if(t<at)return null;
-      const last=i===scene.items.length-1,next=scene.items[i+1],dim=next?enter(t,itemAt(scene,i+1),DUR.focus,EASE.move):0,size=sizes[i];
-      const mark=enter(t,at+.28,.55,EASE.move),ord=ordinalOf(item.sourceText),num=numberOf(item.text),icon=last?iconFor(item.text,item.sourceText):undefined;
-      return <div key={i} style={{position:"relative",display:"flex",alignItems:"center",gap:22,marginBottom:20,transformOrigin:"0 50%",transform:`scale(${mix(1,.86,dim)})`,opacity:mix(1,.5,dim),height:size*1.24*mix(1,.86,dim)}}>
-        {ord&&<Badge n={ord} t={t} at={at-.05} size={fs(64)}/>}
-        <div style={{position:"relative",display:"inline-block",fontSize:size,lineHeight:1.2,letterSpacing:-2,filter:"drop-shadow(0 12px 26px rgba(0,0,0,.5))"}}>
-          {last&&<div style={{position:"absolute",left:-10,right:-10,bottom:"8%",height:"34%",borderRadius:10,background:"linear-gradient(90deg,rgba(232,194,122,.34),rgba(232,194,122,.12))",transformOrigin:"0 50%",transform:`scaleX(${mark})`}}/>}
-          <div style={{position:"relative"}}><Words text={item.text} t={t} at={at} fill={last?GOLD_TEXT:INK_TEXT}/></div>
-          {last&&<Glint t={t} at={at+.45} radius={10}/>}
-        </div>
-        {num?.ratio&&<Ring ratio={num.ratio} t={t} at={at} size={Math.round(size*1.05)}/>}
-        {!num?.ratio&&icon&&<IconDisc name={icon} t={t} at={at+.3} size={fs(76)}/>}
-      </div>;
-    })}
-  </div></>;
+  const at=contentStart(scene),items=scene.items.map((it,i)=>({text:it.text,at:itemAt(scene,i)}));
+  const media=asSlide({image:scene.image||plan.background,video:scene.video,videoStart:scene.videoStart,crop:scene.crop},at);
+  const def=picksOf([scene.items.at(-1)?.text,scene.items.at(-1)?.sourceText,...sceneTexts(scene)],1)[0];
+  if(scene.overlay){
+    const [bx,by,bw,bh]=L.overlayBox;
+    return <QuoteBar box={[bx,by,bw,bh]} fs={fs} t={t} items={items} Words={Words}/>;
+  }
+  return <DataHero L={L} fs={fs} t={t} at={at} from={scene.from} Media={Media} media={media} items={items} def={def} Words={Words}/>;
 };
 const Stickers:React.FC<{scene:EditorialScene;t:number}>=({scene,t})=>{
-  const pos=scene.overlay?L.overlaySticker:L.sticker;
-  return <div data-layout="stickers" style={{position:"absolute",left:pos.x,top:pos.y,width:scene.overlay?L.overlayBox[2]:L.type[2]}}>
-    {scene.items.map((item,i)=>{
-      const at=itemAt(scene,i);if(t<at)return null;
-      const p=enter(t,at,.6,EASE.back),o=enter(t,at,.24),paper=i%2===0,tilt=(i%2?1.6:-1.6),size=fs(item.text.length>5?60:72),icon=iconFor(item.text,item.sourceText),mark=mgFor(scene).marks?.[i];
-      return <div key={i} style={{display:"block",marginLeft:i*72*L.fontScale,marginBottom:22,width:"fit-content",opacity:o,transform:`translate3d(${(1-p)*(i%2?40:-40)}px,${(1-p)*30}px,0) rotate(${mix(tilt*4,tilt,p)}deg) scale(${mix(.72,1,p)})`,transformOrigin:i%2?"0 100%":"100% 100%"}}>
-        <div style={{position:"relative",display:"flex",alignItems:"center",gap:18,padding:"22px 38px 26px",borderRadius:R.chip+4,...(paper?SURFACE.paper:SURFACE.gold),fontSize:size,lineHeight:1.12,letterSpacing:-1}}>
-          <div style={{position:"absolute",left:18,top:-10,width:64,height:20,borderRadius:4,background:paper?"rgba(232,194,122,.55)":"rgba(246,242,234,.28)",transform:"rotate(-4deg)"}}/>
-          {mark!==undefined?<Mark t={t} at={at+.15} ok={mark} size={Math.round(size*.9)}/>:icon&&<Icon name={icon} t={t} at={at+.15} size={Math.round(size*.8)} color={paper?C.goldDeep:C.gold}/>}
-          {paper?<span style={{color:C.paperInk}}>{item.text}</span>:<Words text={item.text} t={t} at={at+.04} fill={GOLD_TEXT}/>}
-        </div>
-      </div>;
-    })}
-  </div>;
+  const box=scene.overlay?L.overlayBox:L.hero,marks=mgFor(scene).marks;
+  const items=scene.items.map((it,i)=>({text:it.text,at:itemAt(scene,i),ok:marks?.[i]}));
+  return <QuoteBar box={box} fs={fs} t={t} items={items} Words={Words}/>;
 };
 const Compare:React.FC<{scene:EditorialScene;t:number}>=({scene,t})=>{
-  const [a,b]=scene.items,aAt=itemAt(scene,0),bAt=b?itemAt(scene,1):Infinity,G=L.compare,row=G.dir==="row";
-  const pa=enter(t,aAt,.6,EASE.back),pb=enter(t,bAt,.62,EASE.back),strike=enter(t,bAt+.18,.42,EASE.move),arrow=enter(t,bAt-.06,.36,EASE.move),dim=enter(t,bAt,DUR.focus,EASE.move);
-  const ia=a&&iconFor(a.text,a.sourceText),ib=b&&iconFor(b.text,b.sourceText),mg=mgFor(scene);
-  return <>
-    {a&&t>=aAt&&<div data-layout="compare" style={{position:"absolute",left:G.a[0],top:G.a[1],width:G.a[2],height:G.a[3],boxSizing:"border-box",padding:"26px 36px",borderRadius:R.card,...SURFACE.glass,opacity:enter(t,aAt,.3)*mix(1,.62,dim),transform:`translate3d(${(1-pa)*-60}px,0,0) scale(${mix(1,.96,dim)})`,transformOrigin:row?"100% 50%":"0 50%",display:"flex",flexDirection:"column",justifyContent:row?"center":"flex-start"}}>
-      {a.image&&<div style={{position:"absolute",inset:0,borderRadius:R.card,overflow:"hidden",opacity:.32,filter:"grayscale(.7)",WebkitMaskImage:"linear-gradient(90deg,transparent 30%,#000 80%)",maskImage:"linear-gradient(90deg,transparent 30%,#000 80%)"}}><Media image={a.image} video={a.video} from={scene.from} t={t} crop={a.crop}/></div>}
-      {(()=>{const d=picksOf([a.text,a.sourceText],1,["split","podium"])[0];return d&&<MgTile def={d} t={t} at={aAt+.3} size={fs(row?132:118)} text={a.text} style={{position:"absolute",right:row?24:30,bottom:row?24:22,opacity:mix(1,.7,dim)}}/>;})()}
-      <div style={{position:"relative",display:"flex",alignItems:"center",justifyContent:"space-between"}}><Chip>{a.label||"以前"}</Chip><div style={{display:"flex",gap:12,alignItems:"center"}}>{ia&&<Icon name={ia} t={t} at={aAt+.2} size={fs(54)} color={C.ice}/>}{mg.marks&&<Mark t={t} at={bAt+.2} ok={false} size={fs(56)}/>}</div></div>
-      <div style={{position:"relative",display:"inline-block",alignSelf:"flex-start",marginTop:14,fontSize:fs(76),lineHeight:1.1,letterSpacing:-1}}><Words text={a.text} t={t} at={aAt+.08}/>
-        <div style={{position:"absolute",left:-6,right:-6,top:"54%",height:6,borderRadius:6,background:C.wine,transformOrigin:"0 50%",transform:`scaleX(${strike})`,boxShadow:"0 0 12px rgba(217,120,140,.5)"}}/></div>
-    </div>}
-    {mg.balance&&b&&<div style={{position:"absolute",left:row?G.arrow[0]-40:G.a[0]+G.a[2]-fs(190),top:row?G.b[1]+G.b[3]+20:G.a[1]+G.a[3]+(G.b[1]-G.a[1]-G.a[3])/2-fs(52),opacity:row?1:.95}}><Balance t={t} aAt={aAt} bAt={bAt} w={fs(row?150:170)}/></div>}
-    {b&&t>=bAt&&<div data-layout="compare" style={{position:"absolute",left:G.b[0],top:G.b[1],width:G.b[2],height:G.b[3],boxSizing:"border-box",padding:"28px 36px",borderRadius:R.card,...SURFACE.gold,opacity:enter(t,bAt,.28),transform:`translate3d(0,${(1-pb)*70}px,0) scale(${mix(.92,1,pb)})`,transformOrigin:"50% 0",display:"flex",flexDirection:"column",justifyContent:row?"center":"flex-start"}}>
-      {b.image&&<div style={{position:"absolute",inset:0,borderRadius:R.card,overflow:"hidden",opacity:.55,WebkitMaskImage:"linear-gradient(90deg,transparent 28%,#000 75%)",maskImage:"linear-gradient(90deg,transparent 28%,#000 75%)"}}><Media image={b.image} video={b.video} from={scene.from} t={t} crop={b.crop} scale={1.08-enter(t,bAt,4,EASE.move)*.06}/></div>}
-      <div style={{position:"relative",display:"flex",alignItems:"center",justifyContent:"space-between"}}><Chip tone="gold">{b.label||"现在"}</Chip><div style={{display:"flex",gap:12,alignItems:"center"}}>{mg.marks&&<Mark t={t} at={bAt+.45} ok size={fs(60)}/>}</div></div>
-      <div style={{position:"relative",marginTop:16,fontSize:fs(96),lineHeight:1.1,letterSpacing:-2}}><Words text={b.text} t={t} at={bAt+.1} fill={GOLD_TEXT}/></div>
-      {(()=>{const d=picksOf([b.text,b.sourceText],1,["split","podium","area"])[0];return d&&<MgTile def={d} t={t} at={bAt+.35} size={fs(row?150:140)} text={b.text} style={{position:"absolute",right:row?28:30,bottom:row?28:26}}/>;})()}
-      <Glint t={t} at={bAt+.5}/>
-    </div>}
-  </>;
+  const [a,b]=scene.items,aAt=itemAt(scene,0),bAt=b?itemAt(scene,1):aAt+1,mg=mgFor(scene);
+  if(!a)return null;
+  return <CompareHero L={L} fs={fs} t={t} aAt={aAt} bAt={bAt} from={scene.from} Media={Media} a={asSlide(a,aAt)} b={b?asSlide(b,bAt):undefined} balance={mg.balance} marks={mg.marks} Words={Words}/>;
 };
 const Broll:React.FC<{scene:EditorialScene;t:number}>=({scene,t})=>{
-  const at=contentStart(scene),wipe=enter(t,at,.75,EASE.move),plate=enter(t,at+.5,.6),[x,y,w,h]=L.band,pinIcon=iconFor(scene.sourceText)||"pin";
-  return <>
-    <div data-layout="broll" style={{position:"absolute",left:x,top:y,width:w,height:h,borderRadius:R.card,overflow:"hidden",boxShadow:SURFACE.glass.boxShadow,clipPath:`inset(0 ${(1-wipe)*100}% 0 0 round ${R.card}px)`}}>
-      <div style={{position:"absolute",inset:-20,transform:`scale(${mix(1.08,1,wipe)})`}}><Media image={scene.image} video={scene.video} videoStart={scene.videoStart} from={scene.from} t={t} crop={scene.crop} scale={1.12-enter(t,contentStart(scene),scene.to-scene.from,EASE.move)*.08} dy={(1-wipe)*24}/></div>
-      <div style={{position:"absolute",inset:0,borderRadius:R.card,boxShadow:"inset 0 0 0 1.5px rgba(255,255,255,.18),inset 0 -80px 90px -40px rgba(8,6,4,.6)"}}/>
-      <Glint t={t} at={at+.55}/>
-    </div>
-    {scene.items.map((item,i)=>{const a=itemAt(scene,i);return t>=a&&<div key={i} data-layout="broll-caption" style={{position:"absolute",left:L.bandCaption.x,top:L.bandCaption.y,display:"flex",alignItems:"center",gap:20}}>
-      <div style={{width:14,height:14,borderRadius:7,background:C.gold,boxShadow:`0 0 0 ${8*enter(t,a,.6)}px rgba(232,194,122,${.25*(1-enter(t,a+.3,.6))}),0 0 16px rgba(232,194,122,.7)`,opacity:enter(t,a,.2),flexShrink:0}}/>
-      <div style={{fontSize:fs(72),letterSpacing:-1}}><Words text={item.text} t={t} at={a+.04} fill={GOLD_TEXT}/></div>
-      {iconFor(item.text,item.sourceText)&&<Icon name={iconFor(item.text,item.sourceText)!} t={t} at={a+.25} size={fs(56)}/>}</div>;})}
-    <MgCluster defs={picksOf(sceneTexts(scene),2)} t={t} at={at+.7} size={fs(L.aspect==="16:9"?150:150)} text={scene.items.map(i=>i.text).join(" ")} style={{position:"absolute",...(L.aspect==="16:9"?{left:1100,top:300}:{right:L.W-(x+w),top:L.bandCaption.y-12})}}/>
-  </>;
+  const slides=carouselSlides(scene),defFor=(sl:Slide)=>picksOf([sl.text,sl.sourceText,scene.sourceText],1)[0];
+  if(slides.filter(s=>s.image||s.video).length>=2)return <DepthTunnel L={L} fs={fs} t={t} from={scene.from} Media={Media} slides={slides} Words={Words} defFor={defFor}/>;
+  return <MediaHero L={L} fs={fs} t={t} at={contentStart(scene)} from={scene.from} Media={Media} media={sceneMedia(scene)} text={scene.items[0]?.text} def={picksOf(sceneTexts(scene),1)[0]} Words={Words}/>;
 };
-const Focus:React.FC<{scene:EditorialScene;t:number}>=({scene,t})=> <div data-layout="focus-card" style={{position:"absolute",left:L.focus.x,top:L.focus.y,width:L.type[2]}}>{scene.items.map((item,i)=>({item,at:itemAt(scene,i)})).filter(x=>t>=x.at).slice(-1).map(({item,at})=>{
-    const zoom=enter(t,at,.7,EASE.out),corners=enter(t,at+.1,.55,EASE.back),size=fs(item.text.length>5?76:92),num=numberOf(item.text),icon=iconFor(item.text,item.sourceText);
-    return <div key={at} style={{position:"relative",display:"inline-flex",alignItems:"center",gap:24,padding:"22px 40px 28px",borderRadius:R.chip+4,background:"rgba(18,15,12,.5)",backdropFilter:"blur(14px)",boxShadow:"0 24px 50px -18px rgba(0,0,0,.7)",opacity:enter(t,at,.24)}}>
-      {num?.ratio?<Ring ratio={num.ratio} t={t} at={at} size={Math.round(size*1.1)}/>:icon&&<Icon name={icon} t={t} at={at+.15} size={Math.round(size*.9)}/>}
-      <div style={{fontSize:size,lineHeight:1.1,letterSpacing:-2,transform:`scale(${mix(1.22,1,zoom)})`,transformOrigin:"0 60%",filter:zoom<.999?`blur(${(1-zoom)*10}px)`:undefined}}><CountText text={item.text} t={t} at={at} fill={GOLD_TEXT}/></div>
-      <Glint t={t} at={at+.5} radius={R.chip+4}/>
-    </div>;})}<MgCluster defs={picksOf(sceneTexts(scene),3)} t={t} at={contentStart(scene)+.35} size={fs(L.aspect==="16:9"?160:190)} text={scene.items.map(i=>i.text).join(" ")} style={{position:"absolute",left:0,top:-fs(L.aspect==="16:9"?190:232)}}/></div>;
+const Focus:React.FC<{scene:EditorialScene;t:number}>=({scene,t})=>{
+  const item=scene.items.filter((_,i)=>t>=itemAt(scene,i)).at(-1)??scene.items[0];
+  const at=item?itemAt(scene,scene.items.indexOf(item)):contentStart(scene);
+  const def=picksOf([item?.text,item?.sourceText,scene.sourceText],1)[0];
+  return <MediaHero L={L} fs={fs} t={t} at={at} from={scene.from} Media={Media} media={sceneMedia(scene)} text={item?.text} def={def} Words={Words}/>;
+};
 const SceneBackdrop:React.FC<{scene:EditorialScene;t:number}>=({scene,t})=>{
   const i=SMOOTH((t-(scene.from-HALF))/DUR.handoff),o=SMOOTH((t-(scene.to-HALF))/DUR.handoff);
   return <AbsoluteFill style={{opacity:i*(1-o)}}>
