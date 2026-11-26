@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {parseSrt,logicalPath,validateEpisode,removeSilentCaptions,lintDesign,chooseAspect,LAYOUT_CHECK} from './episode-lib.mjs';
 import {layoutFor,sceneBoxes} from '../templates/renderer/layout.ts';
-import {iconFor,mgFor,numberOf,ordinalOf} from '../templates/renderer/semantics.ts';
+import {MG_LIBRARY,iconFor,mgFor,mgPicks,numberOf,ordinalOf} from '../templates/renderer/semantics.ts';
 import {slotsFor} from './footage-slots.mjs';
 import {createMediaServer} from './media-server.mjs';
 
@@ -93,10 +93,15 @@ test('语义辅助元素：图标、序号、数字只从原文识别',()=>{
 test('语义：否定语境不配图标，MG 按原文自动选用',()=>{
  assert.equal(iconFor('不是用来赌','不是用来赌涨跌的'),undefined);assert.equal(iconFor('看涨幅','以前买房看涨幅'),'up');assert.equal(iconFor('通勤控制在40分钟内'),'transit');
  const sticker=mgFor({kind:'sticker',sourceText:'房子是用来住的',items:[{text:'用来住的',sourceText:'房子是用来住的'},{text:'不是用来赌',sourceText:'不是用来赌涨跌的'}]});assert.deepEqual(sticker.marks,[true,false]);
- const band=mgFor({kind:'band',sourceText:'去小区实地走一走',items:[{text:'40分钟内',sourceText:'通勤控制在40分钟内'}]});assert.ok(band.pin&&band.arrow);assert.equal(Math.round(band.dial*60),40);
- assert.ok(mgFor({kind:'compare',sourceText:'以前买房看涨幅',items:[{text:'看涨幅',sourceText:'以前买房看涨幅'},{text:'看居住',sourceText:'现在买房看居住'}]}).balance);
- assert.ok(mgFor({kind:'focus',title:'电梯',sourceText:'楼道和电梯',items:[{text:'物业水平',sourceText:'最能看出物业水平'}]}).floor);
- assert.ok(mgFor({kind:'type',sourceText:'首付至少准备三成',items:[{text:'准备三成',sourceText:'首付至少准备三成'}]}).price);
+ const ids=(...t)=>mgPicks(t,3).map(d=>d.id);
+ assert.ok(MG_LIBRARY.length>=40);assert.equal(new Set(MG_LIBRARY.map(d=>d.id)).size,MG_LIBRARY.length);
+ assert.deepEqual(ids('准备三成','首付至少准备三成'),['down-payment']);
+ assert.equal(ids('40分钟内','去小区实地走一走')[0],'minutes');assert.ok(ids('通勤控制在40分钟内').includes('commute'));
+ assert.ok(ids('物业水平','最能看出物业水平').includes('property'));assert.ok(ids('楼道和电梯').includes('elevator'));
+ assert.ok(ids('月供','每个月还款').includes('monthly'));assert.ok(ids('契税').includes('tax'));assert.ok(ids('朝南的户型').includes('orient'));
+ assert.ok(ids('新房还是二手').includes('new-vs-old'));assert.ok(ids('网签过户流程').includes('process'));assert.ok(ids('别踩坑').includes('pitfall'));
+ assert.deepEqual(ids('不是用来赌'),[]);
+ assert.ok(mgFor({kind:'compare',items:[{text:'看涨幅',sourceText:'以前买房看涨幅'},{text:'看居住',sourceText:'现在买房看居住'}]}).balance);
 });
 test('实景槽位与充实度检查：每镜列出实景位置，实景不足、铺底偏蓝在规划阶段报出',()=>{
  const plan={meta:{duration:10,fps:30},captions:[{start:0,end:3,text:'先看生活品质',key:'品质'}],scenes:[{from:0,to:3,kind:'type',title:'品质',sourceText:'先看生活品质',pip:'circle',items:[{text:'品质',at:1,sourceText:'品质'}]},{from:3,to:6,kind:'cards',sourceText:'第一看通勤',pip:'rect',items:[{text:'通勤',at:3.5,sourceText:'第一看通勤'}]},{from:6,to:9,kind:'focus',sourceText:'楼道和电梯',pip:'rect',items:[]}]};
@@ -104,4 +109,9 @@ test('实景槽位与充实度检查：每镜列出实景位置，实景不足�
  const ep={plan,registry:{assets:[{id:'bg',file:'img/bg.jpg',review:{foreigners:false,rmb:false,flags:false,religious:false,textInImage:false}}]},assetPaths:new Map([['img/bg.jpg','/x.jpg']])};
  assert.match(lintDesign(ep).warnings.join(),/实景镜头只占0%/);assert.match(lintDesign(ep).warnings.join(),/铺底实景/);
  plan.background='img/bg.jpg';assert.match(lintDesign(ep,{blue:()=>.6}).errors.join(),/偏蓝/);assert.deepEqual(lintDesign(ep,{blue:()=>.1}).errors,[]);
+});
+test('画面无装饰线条：网格、细框、角标、水印数字、进度点线已移除',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ for(const f of ['ornaments.tsx','EditorialRenderer.tsx','mg.tsx']){const s=await readFile(new URL(`../templates/renderer/${f}`,import.meta.url),'utf8');
+  assert.doesNotMatch(s,/Watermark|StrokeFrame|CornerTicks|Progress|repeating-linear-gradient|data-layout="(grid|frame|ticks)"/,f);}
 });

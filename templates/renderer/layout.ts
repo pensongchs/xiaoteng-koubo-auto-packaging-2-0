@@ -30,7 +30,7 @@ const portrait:Layout={
   type:[64,600,820,740],sticker:{x:64,y:660},overlaySticker:{x:64,y:1060},
   compare:{dir:"col",a:[64,640,820,250],b:[64,980,820,330],arrow:[110,904,0]},
   band:[64,600,816,540],bandCaption:{x:64,y:1186},focus:{x:64,y:1150},
-  boxes:{cards:[[64,580,820,680],[64,1262,820,96]],band:[[64,590,820,560],[64,1166,820,120]],compare:[[64,620,820,700]],type:[[64,600,820,740]],sticker:[[64,600,820,740]],focus:[[64,600,820,740]]},
+  boxes:{cards:[[64,580,820,680],[64,1262,820,96]],band:[[64,590,820,560],[64,1166,820,170]],compare:[[64,620,820,700]],type:[[64,600,820,740]],sticker:[[64,600,820,740]],focus:[[64,600,820,740]]},
 };
 const landscape:Layout={
   aspect:"16:9",W:1920,H:1080,fontScale:.9,typeScale:1.32,
@@ -44,7 +44,7 @@ const landscape:Layout={
   type:[96,290,1360,580],sticker:{x:96,y:320},overlaySticker:{x:96,y:580},
   compare:{dir:"row",a:[96,340,620,380],b:[812,310,644,440],arrow:[730,530,-90]},
   band:[96,280,960,540],bandCaption:{x:1100,y:700},focus:{x:96,y:700},
-  boxes:{cards:[[96,286,1360,520],[96,814,1360,90]],band:[[96,270,960,560],[1090,660,370,150]],compare:[[96,300,1360,460]],type:[[96,290,1360,580]],sticker:[[96,290,1360,580]],focus:[[96,640,1000,240]]},
+  boxes:{cards:[[96,286,1360,520],[96,814,1360,90]],band:[[96,270,960,560],[1090,290,370,180],[1090,660,370,150]],compare:[[96,300,1360,460]],type:[[96,290,1360,580]],sticker:[[96,290,1360,580]],focus:[[96,496,1000,384]]},
 };
 export const layoutFor=(aspect?:string):Layout=>aspect==="16:9"?landscape:portrait;
 export const headingBox=(L:Layout):Box=>[L.heading.x,L.heading.y,L.heading.w,L.aspect==="16:9"?150:190];
