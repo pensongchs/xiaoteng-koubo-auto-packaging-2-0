@@ -5,7 +5,7 @@ export type WindowState={kind:WindowKind;box:number[];opacity:number;reason?:str
 export type WindowChange={at:number;start:number;end:number;from:WindowState;to:WindowState;morph:boolean};
 export type ToneName="gold"|"ice"|"teal"|"ember"|"violet";
 export type Tone={name:ToneName;zh:string;a:string;hi:string;deep:string;glow:[number,number,number];text:string;card:[string,string,string]};
-export type Carousel={w:number;h:number;side:number;rot:number;persp:number;step:number};
+export type Carousel={w:number;h:number;side:number;rot:number;persp:number;step:number;stage:Box;cx:number;fade:number};
 export type Geom={aspect:"9:16"|"16:9";W:number;H:number;fontScale:number;typeScale:number;heading:{x:number;y:number;w:number};
   dock:{circle:[number,number,number,number,number];rect:[number,number,number,number,number]};platform:Box[];faceBox:Box;safe:Box;
   subtitle:{x:number;y:number;width:number;h:number;font:number;maxChars:number};overlayBox:Box;hero:Box;carousel:Carousel;
@@ -30,6 +30,7 @@ export function overlaps(a:readonly number[]|null|undefined,b:readonly number[]|
 export function unionBox(boxes:Box[]):Box;
 export function carouselPose(c:Carousel,pos:number,step:number):{dx:number;sc:number;rot:number;opacity:number;bright:number;blur:number;z:number};
 export function carouselExtent(c:Carousel,pos:number,step:number):{x0:number;x1:number;hh:number};
+export function carouselBox(g:Geom):{stage:Box;cx:number;cy:number;card:Box;visible:Box};
 export function carouselMinGap(c:Carousel,step:number):number;
 export function carouselIndexOf(ats:number[],t:number,dur?:number):number;
 export function padOf(n:number):number;

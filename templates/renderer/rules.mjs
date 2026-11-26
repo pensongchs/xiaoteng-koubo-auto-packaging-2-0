@@ -17,12 +17,12 @@ export const GEOM={
   heading:{x:64,y:330,w:530},dock:{circle:[656,238,220,220,110],rect:[630,205,230,286,28]},
   platform:[[0,0,1080,180],[900,520,180,1080],[0,1550,1080,370]],faceBox:[300,380,480,560],safe:[64,190,836,1320],
   subtitle:{x:180,y:1410,width:720,h:90,font:48,maxChars:13},overlayBox:[64,1050,820,280],hero:P_HERO,
-  carousel:{w:600,h:700,side:.56,rot:16,persp:1800},relay:[0,40],enterDy:36,compareDir:'col',minFont:28},
+  carousel:{w:864,h:700,side:.56,rot:16,persp:1800,stage:[0,540,920,740],cx:464,fade:20},relay:[0,40],enterDy:36,compareDir:'col',minFont:28},
  '16:9':{aspect:'16:9',W:1920,H:1080,fontScale:.9,typeScale:1.32,
   heading:{x:96,y:116,w:900},dock:{circle:[1580,110,240,240,120],rect:[1556,92,280,350,28]},
   platform:[[0,0,1920,60],[0,1010,1920,70]],faceBox:[640,90,640,640],safe:[96,60,1364,950],
   subtitle:{x:360,y:930,width:1200,h:90,font:48,maxChars:22},overlayBox:[96,540,520,320],hero:L_HERO,
-  carousel:{w:520,h:540,side:.7,rot:16,persp:2000},relay:[80,0],enterDy:36,compareDir:'row',minFont:24},
+  carousel:{w:520,h:540,side:.84,rot:12,persp:2000,stage:[24,240,1508,620],cx:778,fade:40},relay:[80,0],enterDy:36,compareDir:'row',minFont:24},
 };
 export const geomFor=aspect=>GEOM[aspect==='16:9'?'16:9':'9:16'];
 
@@ -30,7 +30,7 @@ export const geomFor=aspect=>GEOM[aspect==='16:9'?'16:9':'9:16'];
 export function carouselPose(c,pos,step){
   const a=Math.abs(pos),sg=Math.sign(pos)||1,a1=Math.min(a,1);
   return {dx:sg*(step*a1+Math.max(0,a-1)*step*.5),sc:1-(1-c.side)*a1,rot:sg*c.rot*a1,
-    opacity:a<=1?1:Math.max(0,1-(a-1)/.9),bright:1-.2*a1,blur:a1*2,z:Math.round(20-a*10)};
+    opacity:a<=1?1:Math.max(0,1-(a-1)/.9),bright:1-.14*a1,blur:a1*1,z:Math.round(20-a*10)};
 }
 // CSS：translateX(dx) rotateY(rot) scale(sc)，透视原点在轮播区中心。返回投影后的左右边与半高。
 export function carouselExtent(c,pos,step){
@@ -43,6 +43,13 @@ export function carouselMinGap(c,step){
   return min;
 }
 for(const g of Object.values(GEOM)){let s=Math.ceil(g.carousel.w*.6);while(carouselMinGap(g.carousel,s)<GAP)s+=2;g.carousel.step=s;}
+// 轮播舞台：焦点卡中心 cx、舞台裁切区 stage；可见范围 = 焦点卡 + 左右侧卡（透视投影）在舞台内的部分。
+export function carouselBox(g){
+  const c=g.carousel,[sx,sy,sw,sh]=c.stage,cy=sy+sh/2,x0s=[],x1s=[];let hh=c.h/2;
+  for(const pos of [-1,0,1]){const e=carouselExtent(c,pos,c.step),a=Math.max(sx,c.cx+e.x0),b=Math.min(sx+sw,c.cx+e.x1);if(b-a>=GAP){x0s.push(a);x1s.push(b);hh=Math.max(hh,e.hh);}}
+  const vx0=Math.min(...x0s),vx1=Math.max(...x1s);
+  return {stage:c.stage,cx:c.cx,cy,card:[c.cx-c.w/2,cy-c.h/2,c.w,c.h],visible:[Math.round(vx0),Math.round(cy-hh),Math.round(vx1-vx0),Math.round(2*hh)]};
+}
 
 // ---------- 字号比例（按卡片尺寸） ----------
 // 标题字高≈卡高 8–12%，大数字/主关键词≈18–25%，标签≈4–6%；不低于画幅最小字号；内边距 ≥ 卡宽/卡高 6%（且 ≥24px）。
@@ -231,9 +238,11 @@ const move=(box,p)=>p?[box[0]*p.scale+p.x,box[1]*p.scale+p.y,box[2]*p.scale,box[
 export function sceneEnvelope(g,scene){
   const mode=sceneMode(scene),boxes=[];
   const head=scene.overlay?null:headingBox(g,scene);if(head)boxes.push({name:'标题',box:move(head,scene.placement),static:move(head,scene.placement)});
-  const [x,y,w,h]=mode==='quote'?quoteBox(g,scene.overlay):g.hero;
+  const [x,y,w,h]=mode==='quote'?quoteBox(g,scene.overlay):mode==='carousel'?carouselBox(g).visible:g.hero;
   const ex=Math.max(scene.overlay?0:g.relay[0],w*DEPTH/2),top=Math.max(scene.overlay?0:g.relay[1],h*DEPTH/2),bottom=Math.max(scene.overlay?0:g.relay[1],g.enterDy,h*DEPTH/2);
-  boxes.push({name:mode==='quote'?'金句卡':'大卡片',box:move([x-ex,y-top,w+2*ex,h+top+bottom],scene.placement),static:move([x,y,w,h],scene.placement)});
+  let env=move([x-ex,y-top,w+2*ex,h+top+bottom],scene.placement);
+  if(mode==='carousel'){const a=Math.max(0,env[0]),b=Math.min(g.W,env[0]+env[2]);env=[a,env[1],b-a,env[3]];}// 画布外不可见，按画布裁切
+  boxes.push({name:mode==='quote'?'金句卡':'大卡片',box:env,static:move([x,y,w,h],scene.placement)});
   return boxes;
 }
 export function presenterState(g,scene){
@@ -273,7 +282,7 @@ export function planTiming(plan){
     // 真人全屏包装（金句卡）：人物窗放大停稳后再进场，缩小开始前先退场，不和缩放动作抢画面。
     if(s.overlay){const c=changeAt(s.from);if(c&&c.morph)start=Math.max(start,Math.min(c.end-.15,s.to-1));const d=changeAt(s.to);if(d&&d.morph)end=Math.max(start+.8,Math.min(end,d.start));}
     if(i>0&&out[i-1].end>start&&!rin&&env[i].some(e=>env[i-1].some(f=>overlaps(e.box,f.box,GAP))))start=out[i-1].end;
-    const mode=sceneMode(s),lead=mode==='quote'?.45:.12;
+    const mode=sceneMode(s),lead=mode==='quote'?.2:.12;// 金句卡：卡片入场（0.56s）进行到后半段首句文字即开始出现，不空等
     const items=(s.items||[]).map((it,j)=>Math.min(Math.max(it.at,start+lead+j*.12),Math.max(start,end-.4)));
     let slides=[];
     if(mode==='carousel'||mode==='tunnel'){
@@ -321,7 +330,7 @@ export function sceneLayout(g,s,timing){
   if(s.mode==='quote')return quoteLayout(g,quoteBox(g,scene.overlay),scene.items||[],!!s.marks);
   if(s.mode==='data')return dataLayout(g,scene.items||[]);
   if(s.mode==='compare')return compareLayout(g,scene.items?.[0],scene.items?.[1],true);
-  if(s.mode==='carousel'){const c=g.carousel;return {mode:'carousel',box:g.hero,card:[c.w,c.h],slides:s.slides.map(sl=>slideLayout(g,c.w,c.h,sl.text))};}
+  if(s.mode==='carousel'){const c=g.carousel;return {mode:'carousel',box:c.stage,card:[c.w,c.h],slides:s.slides.map(sl=>slideLayout(g,c.w,c.h,sl.text))};}
   if(s.mode==='tunnel'){const [,,w,h]=tunnelCard(g);return {mode:'tunnel',box:g.hero,card:[w,h],slides:s.slides.map(sl=>slideLayout(g,w,h,sl.text))};}
   const texts=(scene.items||[]).map(i=>i.text);
   const longest=texts.slice().sort((a,b)=>textWidth(b,1)-textWidth(a,1))[0];
@@ -338,7 +347,7 @@ export function motionEvents(timing){
   for(const s of timing.scenes){
     const sc=s.scene,L=`镜头${s.i+1}`;
     if(s.relayIn)push(s.relayIn.at,s.relayIn.style==='push'?'relayPush':'relayDepth',`${L}接力${s.relayIn.style==='push'?'推移':'纵深'}`);
-    else push(s.start+.2,sc.overlay||s.mode==='quote'?'quoteIn':'cardIn',`${L}${s.mode==='quote'?'金句卡':'大卡'}入场`);
+    else push(s.start+(s.mode==='quote'?.1:.2),sc.overlay||s.mode==='quote'?'quoteIn':'cardIn',`${L}${s.mode==='quote'?'金句卡':'大卡'}入场`);
     if(!s.relayOut)push(s.end-DUR.exit/2,'cardOut',`${L}退场`);
     if(s.mode==='carousel'||s.mode==='tunnel')s.slides.slice(1).forEach((sl,k)=>push(sl.at-(s.mode==='tunnel'?DUR.tunnel:DUR.carousel)/2,s.mode==='tunnel'?'tunnelPush':'slide',`${L}第${k+2}张`));
     (sc.items||[]).forEach((it,j)=>{

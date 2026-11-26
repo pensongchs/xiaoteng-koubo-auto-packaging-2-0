@@ -143,16 +143,16 @@ export const ImageCarousel:React.FC<{
   L:Geom;layouts:SlideLayout[];tones:Tone[];t:number;from:number;Media:MediaFn;slides:Slide[];
   Words:WordsFn;defFor?:(s:Slide)=>MgDef|undefined;
 }>=({L,layouts,tones,t,from,Media,slides,Words,defFor})=>{
-  const [x,y,w,h]=L.hero,c=L.carousel,{w:cw,h:ch}=c;
-  const ats=slides.map(s=>s.at),k=carouselIndex(ats,t,DUR.carousel),cx=w/2,cy=h/2;
+  const c=L.carousel,[x,y,w,h]=c.stage,{w:cw,h:ch}=c;
+  const ats=slides.map(s=>s.at),k=carouselIndex(ats,t,DUR.carousel),cx=c.cx-x,cy=h/2;
   const vis=slides.map((d,i)=>({d,i,pos:i-k})).filter(v=>Math.abs(v.pos)<1.95).sort((a,b)=>Math.abs(b.pos)-Math.abs(a.pos));
-  const enterAt=slides[0]?.at??from,fade=`linear-gradient(90deg,transparent 0,#000 56px,#000 calc(100% - 56px),transparent 100%)`;
-  return <div data-layout="carousel" style={{position:"absolute",left:x,top:y,width:w,height:h,overflow:"hidden",WebkitMaskImage:fade,maskImage:fade,perspective:c.persp,perspectiveOrigin:"50% 50%"}}>
+  const enterAt=slides[0]?.at??from,fade=`linear-gradient(90deg,transparent 0,#000 ${c.fade}px,#000 calc(100% - ${c.fade}px),transparent 100%)`;
+  return <div data-layout="carousel" style={{position:"absolute",left:x,top:y,width:w,height:h,overflow:"hidden",WebkitMaskImage:fade,maskImage:fade,perspective:c.persp,perspectiveOrigin:`${cx}px 50%`}}>
     {vis.map(({d,i,pos})=>{
       const p=carouselPose(c,pos,c.step),a=Math.abs(pos),o=enter(t,enterAt,.4)*p.opacity;
       return <div key={i} style={{position:"absolute",left:cx-cw/2,top:cy-ch/2,width:cw,height:ch,zIndex:p.z,opacity:o,
         transform:`translateX(${p.dx}px) rotateY(${p.rot}deg) scale(${p.sc})`,
-        filter:`brightness(${p.bright}) saturate(${1-.18*Math.min(a,1)}) blur(${p.blur}px)`,
+        filter:`brightness(${p.bright}) saturate(${1-.1*Math.min(a,1)}) blur(${p.blur}px)`,
         borderRadius:R.card,overflow:"hidden",...toneSurface(tones[i]||toneOf(),a<.5)}}>
         <SlideFace slide={d} lay={layouts[i]} tone={tones[i]||toneOf()} t={t} at={d.at} from={from} Media={Media} i={i} active={a<.35} Words={Words} def={defFor?.(d)}/>
         {a<.2&&<Sweep t={t} at={d.at+.4} tone={tones[i]||toneOf()}/>}
