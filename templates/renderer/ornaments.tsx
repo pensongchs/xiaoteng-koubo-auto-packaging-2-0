@@ -6,16 +6,36 @@ import {IconName,numberOf} from "./semantics";
 // 确定性伪随机：同一期每帧位置一致。
 const rand=(i:number)=>{const x=Math.sin(i*127.1+311.7)*43758.5453;return x-Math.floor(x);};
 
-// 环境层：细网格 + 光斑景深 + 漂浮光点。全部低透明度，只做空间感，不抢主体。
+// 环境层（背景层）：暖金细网格 + 干净柔光圆（有边缘、不糊成污渍，缓慢漂移）+ 漂浮光点。
 export const Ambient:React.FC<{t:number;W:number;H:number;amount:number}>=({t,W,H,amount})=>{
   const cell=W>H?80:72,shift=(t*6)%cell;
   return <div style={{position:"absolute",inset:0,opacity:amount,pointerEvents:"none"}}>
-    <div style={{position:"absolute",inset:-cell,backgroundImage:`linear-gradient(rgba(220,232,250,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(220,232,250,.05) 1px,transparent 1px)`,backgroundSize:`${cell}px ${cell}px`,transform:`translate3d(${-shift}px,${-shift*.5}px,0)`,WebkitMaskImage:"radial-gradient(70% 60% at 40% 45%,#000 0%,transparent 100%)",maskImage:"radial-gradient(70% 60% at 40% 45%,#000 0%,transparent 100%)"}}/>
-    {Array.from({length:7},(_,i)=>{const r=(W>H?180:200)+rand(i)*220,x=rand(i+11)*W,y=rand(i+23)*H,g=i%3===0;
-      return <div key={i} style={{position:"absolute",left:x-r/2+Math.sin(t*.25+i)*40,top:y-r/2+Math.cos(t*.2+i*1.7)*30,width:r,height:r,borderRadius:"50%",background:g?"radial-gradient(circle,rgba(232,194,122,.22),transparent 70%)":"radial-gradient(circle,rgba(140,180,236,.2),transparent 70%)",filter:"blur(18px)"}}/>;})}
-    {Array.from({length:16},(_,i)=>{const life=9+rand(i+40)*6,ph=((t+rand(i+50)*life)%life)/life,x=rand(i+60)*W+Math.sin(t*.6+i)*14,y=H*(1.02-ph*1.1),o=Math.sin(ph*Math.PI)*.5;
-      return <div key={"m"+i} style={{position:"absolute",left:x,top:y,width:i%4?3:5,height:i%4?3:5,borderRadius:"50%",background:i%3?C.goldHi:"#cfe2ff",opacity:o,boxShadow:`0 0 8px ${i%3?C.gold:C.ice}`}}/>;})}
+    <div style={{position:"absolute",inset:-cell,backgroundImage:`linear-gradient(rgba(246,226,186,.085) 1px,transparent 1px),linear-gradient(90deg,rgba(246,226,186,.085) 1px,transparent 1px)`,backgroundSize:`${cell}px ${cell}px`,transform:`translate3d(${-shift}px,${-shift*.5}px,0)`,WebkitMaskImage:"radial-gradient(72% 62% at 42% 46%,#000 0%,transparent 100%)",maskImage:"radial-gradient(72% 62% at 42% 46%,#000 0%,transparent 100%)"}}/>
+    {Array.from({length:6},(_,i)=>{const r=(W>H?90:110)+rand(i)*150,x=(.08+rand(i+11)*.84)*W,y=(.1+rand(i+23)*.8)*H,ice=i===4;
+      return <div key={i} style={{position:"absolute",left:x-r/2+Math.sin(t*.22+i)*26,top:y-r/2+Math.cos(t*.18+i*1.7)*20,width:r,height:r,borderRadius:"50%",background:ice?"radial-gradient(circle,rgba(220,234,255,.10) 0%,rgba(156,196,240,.06) 58%,transparent 70%)":"radial-gradient(circle,rgba(255,240,205,.13) 0%,rgba(232,194,122,.08) 56%,rgba(232,194,122,.03) 68%,transparent 71%)",boxShadow:`inset 0 0 0 1px ${ice?"rgba(220,234,255,.07)":"rgba(247,227,181,.09)"}`}}/>;})}
+    {Array.from({length:20},(_,i)=>{const life=9+rand(i+40)*6,ph=((t+rand(i+50)*life)%life)/life,x=rand(i+60)*W+Math.sin(t*.6+i)*14,y=H*(1.02-ph*1.1),o=Math.sin(ph*Math.PI)*.75;
+      return <div key={"m"+i} style={{position:"absolute",left:x,top:y,width:i%4?3:5,height:i%4?3:5,borderRadius:"50%",background:i%7===3?"#DCEAFF":C.goldHi,opacity:o,boxShadow:`0 0 8px ${i%7===3?C.ice:C.gold}`}}/>;})}
   </div>;
+};
+// 前景层：画面边缘的大号失焦光圆 + 前景微粒 + 细线框与四角刻度。只在人物缩成小窗时出现，不进入主体区中心。
+export const Foreground:React.FC<{t:number;W:number;H:number;amount:number}>=({t,W,H,amount})=>{
+  if(amount<.01)return null;
+  const land=W>H,m=land?36:40,draw=Math.min(1,amount);
+  const orbs:[number,number,number][]=land?[[-.04,.92,300],[1.02,.06,260]]:[[-.08,.86,340],[1.06,.2,300]];
+  return <div style={{position:"absolute",inset:0,pointerEvents:"none",opacity:amount}}>
+    {orbs.map(([x,y,r],i)=><div key={i} style={{position:"absolute",left:x*W-r/2+Math.sin(t*.3+i)*18,top:y*H-r/2+Math.cos(t*.25+i)*14,width:r,height:r,borderRadius:"50%",background:"radial-gradient(circle,rgba(255,236,196,.20) 0%,rgba(232,194,122,.12) 50%,rgba(232,194,122,.04) 66%,transparent 70%)"}}/>)}
+    {Array.from({length:9},(_,i)=>{const life=6+rand(i+90)*5,ph=((t+rand(i+70)*life)%life)/life,edge=i%2?rand(i+80)*.22:.78+rand(i+80)*.22,x=edge*W+Math.sin(t*.5+i)*20,y=H*(1.05-ph*1.15),o=Math.sin(ph*Math.PI)*.9,s=i%3?5:8;
+      return <div key={i} style={{position:"absolute",left:x,top:y,width:s,height:s,borderRadius:"50%",background:C.goldHi,opacity:o,boxShadow:`0 0 12px ${C.gold},0 0 3px #fff`}}/>;})}
+    <svg width={W} height={H} style={{position:"absolute",left:0,top:0,overflow:"visible"}}>
+      <rect x={m} y={m} width={W-2*m} height={H-2*m} rx={6} fill="none" stroke="rgba(232,194,122,.22)" strokeWidth={1.2} pathLength={1} strokeDasharray={1} strokeDashoffset={1-draw}/>
+      {[[m,m,1,1],[W-m,m,-1,1],[m,H-m,1,-1],[W-m,H-m,-1,-1]].map(([x,y,dx,dy],k)=><path key={k} d={`M${x} ${y+dy*34} V${y} H${x+dx*34}`} fill="none" stroke={C.goldHi} strokeOpacity={.7} strokeWidth={3} strokeLinecap="round"/>)}
+    </svg>
+  </div>;
+};
+// 章节水印：大号描边序号，半透明，位于主体之后；只用数字，不占文字配额。
+export const Watermark:React.FC<{n:number;t:number;at:number;right:number;top:number;size:number}>=({n,t,at,right,top,size})=>{
+  const p=enter(t,at,.9,EASE.out);
+  return <div style={{position:"absolute",right,top,fontSize:size,lineHeight:1,fontWeight:900,letterSpacing:-size*.06,color:"transparent",WebkitTextStroke:"2px rgba(232,194,122,.26)",backgroundImage:"linear-gradient(180deg,rgba(232,194,122,.10),rgba(232,194,122,0) 80%)",WebkitBackgroundClip:"text",backgroundClip:"text",opacity:p,transform:`translate3d(${(1-p)*40}px,0,0)`,fontVariantNumeric:"tabular-nums",pointerEvents:"none"}}>{String(n).padStart(2,"0")}</div>;
 };
 
 // 线性图标：描线入场（stroke-dashoffset），金色细线。

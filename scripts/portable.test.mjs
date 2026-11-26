@@ -5,7 +5,8 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {parseSrt,logicalPath,validateEpisode,removeSilentCaptions,lintDesign,chooseAspect,LAYOUT_CHECK} from './episode-lib.mjs';
 import {layoutFor,sceneBoxes} from '../templates/renderer/layout.ts';
-import {iconFor,numberOf,ordinalOf} from '../templates/renderer/semantics.ts';
+import {iconFor,mgFor,numberOf,ordinalOf} from '../templates/renderer/semantics.ts';
+import {slotsFor} from './footage-slots.mjs';
 import {createMediaServer} from './media-server.mjs';
 
 test('字幕保留视频绝对时间与空隙',()=>{
@@ -74,6 +75,8 @@ test('两种画幅：检查用常量与渲染排版一致，图文占用框都�
     for(const shape of ['circle','rect']){const [dx,dy,dw,dh]=L.dock[shape];assert.ok(x+w+24<=dx-12||y>=dy+dh+12+24||y+h+24<=dy-12,`${aspect} ${kind} 与${shape}人物窗冲突`);}
    }
   }
+  const [tx,ty,tw,th]=L.typeSide,[ux,uy,uw,uh]=sceneBoxes(L,{kind:'type'})[1];assert.ok(tx>=ux&&ty>=uy&&tx+tw<=ux+uw&&ty+th<=uy+uh,`${aspect} 大字配图区超出占用框`);
+  assert.ok(L.cards.y+L.cards.hFull+24<=L.subtitle.y,`${aspect} 铺满的卡片压字幕`);
   const [ox,oy,ow,oh]=L.overlayBox,[fx,fy,fw,fh]=L.faceBox;assert.ok(!(ox<fx+fw&&ox+ow>fx&&oy<fy+fh&&oy+oh>fy),`${aspect} 真人包装压脸`);
  }
 });
@@ -86,4 +89,19 @@ test('语义辅助元素：图标、序号、数字只从原文识别',()=>{
  assert.equal(iconFor('通勤'),'transit');assert.equal(iconFor('物业水平'),'building');assert.equal(iconFor('随便说说'),undefined);
  assert.equal(ordinalOf('第二看配套'),2);assert.equal(ordinalOf('先看生活品质'),undefined);
  assert.equal(numberOf('准备三成').ratio,.3);assert.equal(numberOf('40分钟内').value,40);assert.equal(numberOf('40分钟内').ratio,undefined);assert.equal(numberOf('看居住'),undefined);
+});
+test('语义：否定语境不配图标，MG 按原文自动选用',()=>{
+ assert.equal(iconFor('不是用来赌','不是用来赌涨跌的'),undefined);assert.equal(iconFor('看涨幅','以前买房看涨幅'),'up');assert.equal(iconFor('通勤控制在40分钟内'),'transit');
+ const sticker=mgFor({kind:'sticker',sourceText:'房子是用来住的',items:[{text:'用来住的',sourceText:'房子是用来住的'},{text:'不是用来赌',sourceText:'不是用来赌涨跌的'}]});assert.deepEqual(sticker.marks,[true,false]);
+ const band=mgFor({kind:'band',sourceText:'去小区实地走一走',items:[{text:'40分钟内',sourceText:'通勤控制在40分钟内'}]});assert.ok(band.pin&&band.arrow);assert.equal(Math.round(band.dial*60),40);
+ assert.ok(mgFor({kind:'compare',sourceText:'以前买房看涨幅',items:[{text:'看涨幅',sourceText:'以前买房看涨幅'},{text:'看居住',sourceText:'现在买房看居住'}]}).balance);
+ assert.ok(mgFor({kind:'focus',title:'电梯',sourceText:'楼道和电梯',items:[{text:'物业水平',sourceText:'最能看出物业水平'}]}).floor);
+ assert.ok(mgFor({kind:'type',sourceText:'首付至少准备三成',items:[{text:'准备三成',sourceText:'首付至少准备三成'}]}).price);
+});
+test('实景槽位与充实度检查：每镜列出实景位置，实景不足、铺底偏蓝在规划阶段报出',()=>{
+ const plan={meta:{duration:10,fps:30},captions:[{start:0,end:3,text:'先看生活品质',key:'品质'}],scenes:[{from:0,to:3,kind:'type',title:'品质',sourceText:'先看生活品质',pip:'circle',items:[{text:'品质',at:1,sourceText:'品质'}]},{from:3,to:6,kind:'cards',sourceText:'第一看通勤',pip:'rect',items:[{text:'通勤',at:3.5,sourceText:'第一看通勤'}]},{from:6,to:9,kind:'focus',sourceText:'楼道和电梯',pip:'rect',items:[]}]};
+ const slots=slotsFor(plan);assert.deepEqual(slots.map(s=>s.slot.slice(0,4)),['铺底实景','配图区实','卡片内实','全屏实景']);assert.ok(slots.every(s=>!s.filled));
+ const ep={plan,registry:{assets:[{id:'bg',file:'img/bg.jpg',review:{foreigners:false,rmb:false,flags:false,religious:false,textInImage:false}}]},assetPaths:new Map([['img/bg.jpg','/x.jpg']])};
+ assert.match(lintDesign(ep).warnings.join(),/实景镜头只占0%/);assert.match(lintDesign(ep).warnings.join(),/铺底实景/);
+ plan.background='img/bg.jpg';assert.match(lintDesign(ep,{blue:()=>.6}).errors.join(),/偏蓝/);assert.deepEqual(lintDesign(ep,{blue:()=>.1}).errors,[]);
 });

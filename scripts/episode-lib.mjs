@@ -58,7 +58,7 @@ export async function loadEpisode(directory) {
   const registry=await json(path.join(dir,'assets/index.json'));
   const assetPaths=new Map();
   for(const [file,value] of Object.entries(local.assets||{}))assetPaths.set(logicalPath(file),path.resolve(dir,value));
-  const files=new Set([plan.meta.font||'fonts/AlibabaPuHuiTi-Black.woff2', plan.background,plan.music?.file,...(plan.sfx||[]).map(s=>s.file),...(plan.scenes||[]).flatMap(s=>[s.image,s.video,...(s.items||[]).map(i=>i.image)])].filter(Boolean));
+  const files=new Set([plan.meta.font||'fonts/AlibabaPuHuiTi-Black.woff2', plan.background,plan.music?.file,...(plan.sfx||[]).map(s=>s.file),...(plan.scenes||[]).flatMap(s=>[s.image,s.video,...(s.items||[]).flatMap(i=>[i.image,i.video])])].filter(Boolean));
   for(const file of files) {
     logicalPath(file);
     if(!assetPaths.has(file))assetPaths.set(file,path.join(dir,'public',file));
@@ -74,7 +74,8 @@ export function validateEpisode(ep, info, transcript) {
   if(Math.abs(fps-info.fps)>.01)fail('方案帧率必须沿用原片帧率');
   if(!info.hasAudio)fail('原片没有音轨，请提供含原声的口播视频');
   if(plan.meta.aspect!==undefined&&!ASPECTS[plan.meta.aspect])fail('meta.aspect 只支持 9:16 或 16:9');
-  if(plan.meta.backdrop!==undefined&&!['gradient','blur','image'].includes(plan.meta.backdrop))fail('meta.backdrop 只支持 gradient、blur、image');
+  if(plan.meta.backdrop!==undefined&&!['auto','scene','texture','blur','gradient','image'].includes(plan.meta.backdrop))fail('meta.backdrop 只支持 auto、scene、texture、blur（旧值 gradient、image 仍可用）');
+  if(plan.background&&!registry.assets.some(a=>a.file===plan.background))fail(`铺底实景未登记：${plan.background}`);
   if(!Array.isArray(plan.captions)||!plan.captions.length)fail('请先转写或导入真实时间码字幕');
   if(!normalize(transcript))fail('缺少完整口播文案');
   const body=normalize(transcript), quote=(text,label)=>{if(!text||!body.includes(normalize(text)))fail(`${label}无法回溯完整原文：${text||'空'}`);};
@@ -118,10 +119,24 @@ export function peakOf(file) {
   for(let w=0;w<n;w++){let s=0,c=0;for(let k=Math.max(0,w-SMOOTH+1);k<=Math.min(n-1,w+SMOOTH-1);k++){s+=env[k];c++;}if(s/c>best){best=s/c;at=w;}}
   return (at*WIN+WIN/2)/SR;
 }
+// 背景色调：把图片缩到 48×48 统计「偏蓝像素」占比（蓝通道明显高于红、绿且不太暗）。
+export function blueRatio(file) {
+  const buf=execFileSync('ffmpeg',['-v','error','-i',file,'-vf','scale=48:48','-frames:v','1','-f','rawvideo','-pix_fmt','rgb24','-'],{maxBuffer:1<<22});
+  let blue=0;const n=buf.length/3;
+  for(let i=0;i<buf.length;i+=3){const r=buf[i],g=buf[i+1],b=buf[i+2];if(b>r+28&&b>=g&&b>60)blue++;}
+  return blue/n;
+}
+// 实景统计：实景镜头（本镜或子项带图片/视频）时长占比、视频槽位数、MG 组件数。规划阶段即可算出。
+export function footageStats(plan) {
+  const scenes=plan.scenes||[],total=Math.max(.001,(plan.meta?.duration)||scenes.reduce((s,x)=>Math.max(s,x.to),0));
+  const real=scenes.filter(s=>!s.overlay&&(s.image||s.video||(s.items||[]).some(i=>i.image||i.video)));
+  const videos=scenes.reduce((n,s)=>n+(s.video?1:0)+(s.items||[]).filter(i=>i.video).length,0);
+  return {realScenes:real.length,scenes:scenes.length,realRatio:real.reduce((s,x)=>s+x.to-x.from,0)/total,videos,background:!!plan.background};
+}
 const REVIEW_KEYS=['foreigners','rmb','flags','religious','textInImage'];
 const CTA=/关注|点赞|三连|转发|收藏|评论区|一键/;
 // 分镜阶段的设计静态检查：渲染前发现问题，不靠先渲染再看。返回 errors（阻止导出）与 warnings。
-export function lintDesign(ep, {peak=peakOf}={}) {
+export function lintDesign(ep, {peak=peakOf,blue=blueRatio}={}) {
   const {plan,registry}=ep, errors=[], warnings=[], n=normalize;
   const G=LAYOUT_CHECK[plan.meta?.aspect||'9:16']||LAYOUT_CHECK['9:16'];
   const faceBox=plan.meta?.faceBox||G.faceBox;
@@ -156,7 +171,13 @@ export function lintDesign(ep, {peak=peakOf}={}) {
     }
   }
   const assets=new Map((registry.assets||[]).map(a=>[a.id,a])), byFile=new Map((registry.assets||[]).map(a=>[a.file,a]));
-  const used=new Set((plan.scenes||[]).flatMap(s=>[s.assetId,...(s.items||[]).map(i=>i.assetId)]).filter(Boolean));
+  const used=new Set([...(plan.scenes||[]).flatMap(s=>[s.assetId,...(s.items||[]).map(i=>i.assetId)]),byFile.get(plan.background)?.id].filter(Boolean));
+  // 画面充实度与色调（规划阶段）：实景镜头占比、铺底实景是否偏蓝、没有实景的纯文字镜头。
+  const stats=footageStats(plan);
+  if(!plan.background&&!['texture','gradient','blur'].includes(plan.meta?.backdrop))warnings.push('没有铺底实景（plan.background），背景会退回暖黑质感底；建议按文案找一张城市/楼盘实景');
+  if(stats.realRatio<.5)warnings.push(`实景镜头只占${Math.round(stats.realRatio*100)}%，画面偏空；给更多镜头安排实景图片或视频（scripts/footage-slots.mjs 可列出槽位）`);
+  const bgFile=plan.background&&ep.assetPaths?.get(plan.background);
+  if(bgFile){const r=blue(bgFile);if(r>.45)errors.push(`铺底实景偏蓝（蓝色像素${Math.round(r*100)}%），换暖调或黄昏/室内实景`);else if(r>.25)warnings.push(`铺底实景蓝色像素${Math.round(r*100)}%，偏冷；渲染会压暖，最好换暖调素材`);}
   for(const id of used){const a=assets.get(id);if(!a)continue;
     if(!a.review||REVIEW_KEYS.some(k=>a.review[k]!==false))errors.push(`素材${id}缺少审核标记或未通过：review 需写明 ${REVIEW_KEYS.join('/')} 均为 false（无外国人、无人民币、无国旗国徽、无宗教建筑、图片不带字）`);}
   const peaks=new Map();

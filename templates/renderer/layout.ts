@@ -10,7 +10,9 @@ export type Layout={
   platform:Box[];faceBox:Box;safe:Box;
   subtitle:{x:number;y:number;width:number;font:number;maxChars:number};
   overlayBox:Box;
-  cards:{x:number;y:number;w:number;h:number;gap:number;summaryY:number};
+  cards:{x:number;y:number;w:number;h:number;hFull:number;gap:number;summaryY:number};
+  // 大字镜头的配图区：竖屏在文字下方补实景条，横屏在右侧补实景框；文字区宽度相应收窄。
+  typeSide:Box;typeTextW:number;watermark:{right:number;top:number;size:number};
   type:Box;sticker:{x:number;y:number};overlaySticker:{x:number;y:number};
   compare:{dir:"col"|"row";a:Box;b:Box;arrow:[number,number,number]};
   band:Box;bandCaption:{x:number;y:number};focus:{x:number;y:number};
@@ -23,11 +25,12 @@ const portrait:Layout={
   platform:[[0,0,1080,180],[900,520,180,1080],[0,1550,1080,370]],faceBox:[300,380,480,560],safe:[64,190,836,1320],
   subtitle:{x:180,y:1410,width:720,font:48,maxChars:13},
   overlayBox:[64,1050,820,280],
-  cards:{x:64,y:590,w:820,h:660,gap:26,summaryY:1272},
+  cards:{x:64,y:590,w:820,h:660,hFull:760,gap:26,summaryY:1272},
+  typeSide:[64,1000,820,340],typeTextW:820,watermark:{right:190,top:880,size:440},
   type:[64,600,820,740],sticker:{x:64,y:660},overlaySticker:{x:64,y:1060},
-  compare:{dir:"col",a:[64,640,820,240],b:[64,970,820,300],arrow:[110,894,0]},
+  compare:{dir:"col",a:[64,640,820,250],b:[64,980,820,330],arrow:[110,904,0]},
   band:[64,600,816,540],bandCaption:{x:64,y:1186},focus:{x:64,y:1150},
-  boxes:{cards:[[64,580,820,680],[64,1262,820,96]],band:[[64,590,820,560],[64,1166,820,120]],compare:[[64,620,820,670]],type:[[64,600,820,740]],sticker:[[64,600,820,740]],focus:[[64,600,820,740]]},
+  boxes:{cards:[[64,580,820,680],[64,1262,820,96]],band:[[64,590,820,560],[64,1166,820,120]],compare:[[64,620,820,700]],type:[[64,600,820,740]],sticker:[[64,600,820,740]],focus:[[64,600,820,740]]},
 };
 const landscape:Layout={
   aspect:"16:9",W:1920,H:1080,fontScale:.9,typeScale:1.32,
@@ -36,7 +39,8 @@ const landscape:Layout={
   platform:[[0,0,1920,60],[0,1010,1920,70]],faceBox:[640,90,640,640],safe:[96,60,1364,950],
   subtitle:{x:360,y:930,width:1200,font:48,maxChars:22},
   overlayBox:[96,560,520,320],
-  cards:{x:96,y:296,w:1360,h:500,gap:32,summaryY:822},
+  cards:{x:96,y:296,w:1360,h:500,hFull:590,gap:32,summaryY:822},
+  typeSide:[1000,290,456,580],typeTextW:880,watermark:{right:420,top:470,size:400},
   type:[96,290,1360,580],sticker:{x:96,y:320},overlaySticker:{x:96,y:580},
   compare:{dir:"row",a:[96,340,620,380],b:[812,310,644,440],arrow:[730,530,-90]},
   band:[96,280,960,540],bandCaption:{x:1100,y:700},focus:{x:96,y:700},

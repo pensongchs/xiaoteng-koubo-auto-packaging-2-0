@@ -7,7 +7,7 @@ import path from 'node:path';
 
 export async function createMediaServer(ep) {
  const token=randomUUID(),children=new Set();
- const videos=new Map([['source',ep.source],...ep.plan.scenes.filter(s=>s.video).map(s=>[s.video,ep.assetPaths.get(s.video)])]);
+ const videos=new Map([['source',ep.source],...ep.plan.scenes.flatMap(s=>[s,...(s.items||[])]).filter(s=>s.video).map(s=>[s.video,ep.assetPaths.get(s.video)])]);
  const mime={'.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.svg':'image/svg+xml','.ttf':'font/ttf','.woff2':'font/woff2','.mp4':'video/mp4','.mov':'video/quicktime','.mp3':'audio/mpeg','.wav':'audio/wav','.m4a':'audio/mp4'};
  const server=http.createServer(async(req,res)=>{
   try{
