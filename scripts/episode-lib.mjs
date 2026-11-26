@@ -94,3 +94,67 @@ export function validateEpisode(ep, info, transcript) {
   for(const s of plan.sfx||[])if(!(s.at>=0&&s.at<duration&&s.volume>=0&&s.volume<=1))fail('音效时间或音量不合法');
   if(plan.music&&!(plan.music.volume>=0&&plan.music.volume<=1))fail('背景音乐音量不合法');
 }
+
+// 音效峰值偏移：10ms RMS 包络、30ms 平滑后的最大值时刻（秒）。起播时间 + 峰值 应落在画面动作上。
+export function peakOf(file) {
+  const SR=8000,WIN=SR/100,SMOOTH=3;
+  const buf=execFileSync('ffmpeg',['-v','error','-i',file,'-ac','1','-ar',String(SR),'-f','f32le','-'],{maxBuffer:1<<28});
+  const x=new Float32Array(buf.buffer,buf.byteOffset,Math.floor(buf.length/4)),n=Math.floor(x.length/WIN),env=new Float64Array(n);
+  for(let w=0;w<n;w++){let s=0;for(let k=w*WIN;k<(w+1)*WIN;k++)s+=x[k]*x[k];env[w]=Math.sqrt(s/WIN);}
+  let best=-1,at=0;
+  for(let w=0;w<n;w++){let s=0,c=0;for(let k=Math.max(0,w-SMOOTH+1);k<=Math.min(n-1,w+SMOOTH-1);k++){s+=env[k];c++;}if(s/c>best){best=s/c;at=w;}}
+  return (at*WIN+WIN/2)/SR;
+}
+export const DEFAULT_FACE_BOX=[300,380,480,560];
+const REVIEW_KEYS=['foreigners','rmb','flags','religious','textInImage'];
+const CTA=/关注|点赞|三连|转发|收藏|评论区|一键/;
+// 分镜阶段的设计静态检查：渲染前发现问题，不靠先渲染再看。返回 errors（阻止导出）与 warnings。
+export function lintDesign(ep, {peak=peakOf}={}) {
+  const {plan,registry}=ep, errors=[], warnings=[], n=normalize;
+  const faceBox=plan.meta?.faceBox||DEFAULT_FACE_BOX;
+  for(const [i,c] of (plan.captions||[]).entries()) {
+    const label=`字幕${i+1}「${c.text}」`;
+    if(/[\p{P}\p{S}]/u.test(c.text))errors.push(`${label}含标点；字幕不用标点，用空格分隔`);
+    if(!c.key)errors.push(`${label}缺少重点词 key`);
+    else if(!c.text.includes(c.key))errors.push(`${label}的重点词「${c.key}」不在字幕里`);
+    if(n(c.text).length>13)warnings.push(`${label}超过13字，导出时会拆成两段单行`);
+  }
+  const overlap=(a,b)=>a[0]<b[0]+b[2]&&a[0]+a[2]>b[0]&&a[1]<b[1]+b[3]&&a[1]+a[3]>b[1];
+  const events=[];
+  for(const [i,s] of (plan.scenes||[]).entries()) {
+    const label=`镜头${i+1}`, nodes=[...(s.items||[]),...(s.summary?[s.summary]:[])];
+    events.push(s.from,s.to,...nodes.map(x=>x.at));
+    const texts=[s.title,s.accent,...nodes.map(x=>x.text)].filter(Boolean);
+    const total=texts.reduce((sum,x)=>sum+n(x).length,0);
+    if(total>20)errors.push(`${label}一屏文字${total}字，超过20字；删减到关键词`);
+    for(const text of texts){if(n(text).length>10)errors.push(`${label}「${text}」过长，组件文字不超过10字`);else if(n(text).length>8)warnings.push(`${label}「${text}」偏长，建议8字以内`);}
+    for(const text of texts)if(CTA.test(text))errors.push(`${label}「${text}」是引导关注点赞类文字，包装里不放`);
+    for(const x of [{text:s.title,at:s.from},{text:s.accent,at:s.from},...nodes]) {
+      if(!x.text)continue;
+      for(const c of plan.captions||[]) {
+        if(c.end<=x.at||c.start>=s.to)continue;
+        const a=n(x.text),b=n(c.text);
+        if(b.includes(a)&&a.length/b.length>=.8)errors.push(`${label}「${x.text}」与同屏字幕「${c.text}」重复；包装只摘关键词`);
+      }
+    }
+    if(s.overlay) {
+      const p=s.placement||{x:0,y:0,scale:1},box=[64*p.scale+p.x,1050*p.scale+p.y,820*p.scale,280*p.scale];
+      if(overlap(box,faceBox))errors.push(`${label}真人上的包装压到人脸区，向下移或改小`);
+    }
+  }
+  const assets=new Map((registry.assets||[]).map(a=>[a.id,a])), byFile=new Map((registry.assets||[]).map(a=>[a.file,a]));
+  const used=new Set((plan.scenes||[]).flatMap(s=>[s.assetId,...(s.items||[]).map(i=>i.assetId)]).filter(Boolean));
+  for(const id of used){const a=assets.get(id);if(!a)continue;
+    if(!a.review||REVIEW_KEYS.some(k=>a.review[k]!==false))errors.push(`素材${id}缺少审核标记或未通过：review 需写明 ${REVIEW_KEYS.join('/')} 均为 false（无外国人、无人民币、无国旗国徽、无宗教建筑、图片不带字）`);}
+  const peaks=new Map();
+  for(const [i,s] of (plan.sfx||[]).entries()) {
+    const label=`音效${i+1}（${s.file}）`, a=byFile.get(s.file);
+    if(!a||!/CC0|自录|自制/i.test(a.license||''))errors.push(`${label}需登记来源，授权须为 CC0 或自录`);
+    if(s.volume>.35)errors.push(`${label}音量${s.volume}过高，压在人声下（≤0.35）`);
+    const file=ep.assetPaths?.get(s.file);if(!file)continue;
+    if(!peaks.has(file))peaks.set(file,peak(file));
+    const hit=s.at+peaks.get(file),near=Math.min(...events.map(e=>Math.abs(e-hit)));
+    if(!(near<=.12))errors.push(`${label}峰值落在${hit.toFixed(2)}秒，离最近的画面动作${near.toFixed(2)}秒；起播时间 = 动作时间 − 峰值偏移${peaks.get(file).toFixed(2)}秒`);
+  }
+  return {errors,warnings};
+}

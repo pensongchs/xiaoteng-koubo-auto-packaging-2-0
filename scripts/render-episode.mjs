@@ -5,13 +5,14 @@ import {tmpdir} from 'node:os';
 import {execFileSync} from 'node:child_process';
 import {parseArgs} from 'node:util';
 import path from 'node:path';
-import {root,loadEpisode,mediaInfo,validateEpisode} from './episode-lib.mjs';
+import {root,loadEpisode,mediaInfo,validateEpisode,lintDesign} from './episode-lib.mjs';
 import {createMediaServer} from './media-server.mjs';
 
 const {values,positionals}=parseArgs({allowPositionals:true,options:{from:{type:'string'},to:{type:'string'},still:{type:'string'},safe:{type:'boolean'},scale:{type:'string',default:'1'},browser:{type:'string'},output:{type:'string'}}});
 if(!positionals[0])throw Error('用法：npm run render -- "单期目录" [--from 0 --to 15] [--still 5 --safe] [--scale 0.5]');
 const ep=await loadEpisode(positionals[0]),info=mediaInfo(ep.source);
 validateEpisode(ep,info,await readFile(path.join(ep.dir,'文案.md'),'utf8'));
+const lint=lintDesign(ep);if(lint.errors.length)throw Error(`设计检查未通过，先运行 npm run check:episode 查看并修改：\n${lint.errors.join('\n')}`);
 const fps=ep.plan.meta.fps,total=Math.ceil(ep.plan.meta.duration*fps),first=Math.round(Number(values.from||0)*fps),last=values.to?Math.min(total-1,Math.round(Number(values.to)*fps)-1):total-1,scale=Number(values.scale);
 if(!(Number.isInteger(first)&&Number.isInteger(last)&&first>=0&&last>=first&&first<total&&scale>=.1&&scale<=1))throw Error('渲染范围或清晰度参数不正确');
 const frame=values.still===undefined?null:Math.round(Number(values.still)*fps);
