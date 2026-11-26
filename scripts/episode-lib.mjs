@@ -2,6 +2,7 @@ import {readFile, stat} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
+import {GEOM,GAP,INNER_GAP,DUR,MAX_SLIDES,TONES,planTiming,sceneLayout,toneShares,motionEvents,samplePresenter,overlaps as boxHit,windowClass,carouselMinGap,textWidth,titleSize,accentSize,isTone} from '../templates/renderer/rules.mjs';
 
 export const root = fileURLToPath(new URL('../', import.meta.url));
 export const json = async file => JSON.parse(await readFile(file, 'utf8'));
@@ -39,11 +40,8 @@ export function chooseAspect(requested,info){
   if(requested&&requested!=='auto'){if(!ASPECTS[requested])throw Error('画幅只支持 9:16 或 16:9');return requested;}
   return info.width>info.height?'16:9':'9:16';
 }
-// 与 templates/renderer/layout.ts 保持一致（portable.test.mjs 核对）。
-// 与 templates/renderer/layout.ts 一致（测试核对）：大卡片主体框、标题框、人物窗停靠、平台占用区、字幕区。
-export const LAYOUT_CHECK={
- '9:16':{W:1080,H:1920,faceBox:[300,380,480,560],overlayBox:[64,1050,820,280],maxChars:13,hero:[64,540,820,800],heading:[64,330,530,190],dock:{circle:[656,238,220,220],rect:[630,205,230,286]},platform:[[0,0,1080,180],[900,520,180,1080],[0,1550,1080,370]],subtitle:[180,1410,720,90]},
- '16:9':{W:1920,H:1080,faceBox:[640,90,640,640],overlayBox:[96,560,520,320],maxChars:22,hero:[96,260,1360,640],heading:[96,116,900,150],dock:{circle:[1580,110,240,240],rect:[1556,92,280,350]},platform:[[0,0,1920,60],[0,1010,1920,70]],subtitle:[360,930,1200,90]}};
+// 画幅几何唯一来源：templates/renderer/rules.mjs（GEOM）。这里只做便于检查的摘要。
+export const LAYOUT_CHECK=Object.fromEntries(Object.entries(GEOM).map(([k,g])=>[k,{W:g.W,H:g.H,faceBox:g.faceBox,overlayBox:g.overlayBox,maxChars:g.subtitle.maxChars,hero:g.hero,heading:[g.heading.x,g.heading.y,g.heading.w],dock:{circle:g.dock.circle.slice(0,4),rect:g.dock.rect.slice(0,4)},platform:g.platform,subtitle:[g.subtitle.x,g.subtitle.y,g.subtitle.width,g.subtitle.h]}]));
 export const normalize=s=>String(s||'').replace(/[\p{P}\p{Z}\s]/gu,'').toLowerCase();
 export function removeSilentCaptions(captions, intervals) {
   return captions.filter(c=>{
@@ -136,6 +134,101 @@ export function footageStats(plan) {
   const videos=scenes.reduce((n,s)=>n+(s.video?1:0)+(s.items||[]).filter(i=>i.video).length,0);
   return {realScenes:real.length,scenes:scenes.length,realRatio:real.reduce((s,x)=>s+x.to-x.from,0)/total,videos,background:!!plan.background};
 }
+
+// ======== 规划阶段：版式碰撞（动画全程）、字号比例、人物窗规则、色彩多样性、音效对位 ========
+const ZH_WIN={full:'全屏',circle:'圆窗',rect:'矩形窗',hidden:'隐藏'};
+const fmt=t=>`${t.toFixed(2)}秒`;
+// 碰撞：卡片之间、卡片与标题/画面文字、卡片与字幕区、文字与字幕区全部不得重叠，按入场/退场/接力推移/纵深缩放/轮播/人物窗缩放的完整动画包络计算，间距≥24px。
+export function lintLayout(plan,T,errors,warnings){
+  const g=T.g,sub=plan.meta?.subtitle?[plan.meta.subtitle.x,plan.meta.subtitle.y,plan.meta.subtitle.width,g.subtitle.h]:[g.subtitle.x,g.subtitle.y,g.subtitle.width,g.subtitle.h];
+  const faceBox=plan.meta?.faceBox||g.faceBox,fps=T.fps;
+  for(const s of T.scenes){
+    const sc=s.scene,label=`镜头${s.i+1}`,lay=sceneLayout(g,s,T);
+    for(const e of s.env){
+      const b=e.box;
+      if(b[0]<0||b[1]<0||b[0]+b[2]>g.W||b[1]+b[3]>g.H)errors.push(`${label}${e.name}（含动画范围）超出画布`);
+      if(boxHit(b,sub,GAP))errors.push(`${label}${e.name}（含入场/转场动画范围）离字幕区不足${GAP}px`);
+      if(!sc.overlay&&g.platform.some(z=>boxHit(e.static,z)))errors.push(`${label}${e.name}进入平台占用区（顶部/右侧按钮/底部文案）`);
+    }
+    const head=s.env.find(e=>e.name==='标题'),card=s.env.find(e=>e.name!=='标题');
+    if(head&&card&&boxHit(head.static,card.box,GAP))errors.push(`${label}标题与${card.name}动画范围间距不足${GAP}px`);
+    if(sc.overlay&&boxHit(card.box,faceBox))errors.push(`${label}真人上的包装压到人脸区，向下移或改小`);
+    if(sc.title&&textWidth(sc.title,titleSize(g,sc.title))*(sc.placement?.scale||1)>g.heading.w)errors.push(`${label}标题「${sc.title}」超出标题区宽度`);
+    if(sc.accent&&textWidth(sc.accent,accentSize(g))>g.heading.w)errors.push(`${label}副标题「${sc.accent}」超出标题区宽度`);
+    if(s.state.reason&&sc.pip!=='hidden'&&!sc.overlay)warnings.push(`${label}人物窗会被隐藏：${s.state.reason}；挪开图文或人物窗`);
+    // 人物窗缩放全程不压图文（逐帧）
+    for(let t=s.start;t<s.end;t+=1/fps){const p=samplePresenter(T.changes,t,T.canvas);if(p.opacity>.02&&!sc.overlay&&s.env.some(e=>boxHit(e.box,p.box,GAP))){errors.push(`${label}在${fmt(t)}人物窗与图文动画范围不足${GAP}px`);break;}}
+    // 相邻镜头图文不同时出现
+    const prev=T.scenes[s.i-1];
+    if(prev&&s.start<prev.end-1e-3&&s.env.some(e=>prev.env.some(f=>boxHit(e.box,f.box,GAP))))errors.push(`${label}与上一镜图文在${fmt(s.start)}–${fmt(prev.end)}同时出现且位置重叠`);
+    // 字号比例与溢出
+    const cards=lay.slides?lay.slides.map((x,k)=>({name:`第${k+1}张卡`,l:x,box:[0,0,x.w,x.h]})):[{name:card?.name||'卡片',l:lay,box:[0,0,lay.box[2],lay.box[3]]}];
+    if(lay.overflowY)errors.push(`${label}金句卡文字竖排也放不下，删字或改用大卡`);
+    for(const {name,l,box} of cards){
+      const solid=l.parts.filter(p=>!['photo','bg','face'].includes(p.kind));
+      for(const p of solid){
+        if(p.fit&&!p.fit.ok)errors.push(`${label}${name}「${p.text||textOf(sc,p,s)}」字号压到${p.fit.size}px（下限${Math.max(p.fit.minFont,Math.round(p.fit.lo*p.fit.refH))}px）仍放不下（可用宽${p.fit.avail}px）；删字或换版式`);
+        else if(p.fit&&(p.fit.ratio<p.fit.lo-.002||p.fit.ratio>p.fit.hi+.002)&&p.fit.size!==p.fit.minFont)warnings.push(`${label}${name}字号${p.fit.size}px 占卡高${(p.fit.ratio*100).toFixed(1)}%，超出${p.role}比例${p.fit.lo*100}–${p.fit.hi*100}%`);
+        const pad=Math.min(l.pad,l.padY)-1;
+        if(p.box[0]<pad*.5||p.box[1]<pad*.5||p.box[0]+p.box[2]>box[2]-pad*.5||p.box[1]+p.box[3]>box[3]-pad*.5)errors.push(`${label}${name}的${p.kind==='text'?'文字':'元素'}溢出卡片可用区（内边距≥卡宽6%）`);
+      }
+      for(let a=0;a<solid.length;a++)for(let b=a+1;b<solid.length;b++)if(boxHit(solid[a].box,solid[b].box,INNER_GAP-1)&&!(solid[a].kind==='mark'&&solid[b].kind==='mark'))errors.push(`${label}${name}内${solid[a].id}与${solid[b].id}重叠或间距不足${INNER_GAP}px`);
+    }
+    if(s.mode==='carousel'||s.mode==='tunnel'){
+      const raw=(sc.items||[]).filter(i=>i.image||i.video).length+(sc.slides||[]).filter(i=>i.image||i.video).length;
+      if(raw>MAX_SLIDES)errors.push(`${label}轮播${raw}张，最多${MAX_SLIDES}张`);
+      if(s.mode==='carousel'&&carouselMinGap(g.carousel,g.carousel.step)<GAP)errors.push(`${label}轮播相邻卡片推移时间距不足${GAP}px`);
+      const d=s.mode==='tunnel'?DUR.tunnel:DUR.carousel;
+      s.slides.slice(1).forEach((x,k)=>{if(x.at-s.slides[k].at<d-1e-6)warnings.push(`${label}第${k+2}张与上一张只隔${(x.at-s.slides[k].at).toFixed(2)}秒，切换动画（${d}秒）会挤在一起`);});
+    }
+  }
+}
+const textOf=(sc,p,s)=>{const m=p.id.match(/^item(\d+)$/);return m?sc.items?.[+m[1]]?.text:p.id==='text'?(sc.items||[]).map(i=>i.text).join('/'):p.id;};
+// 人物窗规则：观点/金句/情绪→全屏或放大；数据/实景/轮播→小窗；句中不切；相邻镜头不来回跳；同形小窗；缩放连续无跳帧。
+export const PRESENTER_RULES=[
+ '全屏（overlay）只用于观点、金句、情绪镜头（sticker/type）；数据、实景、轮播、对照、重点镜头用小窗或隐藏',
+ '人物窗状态只在句子边界或停顿处切换（字幕句中±0.15秒内不得切换），全屏→小窗最多提前0.3秒起缩',
+ '每种状态至少保持2秒；全屏→小窗→全屏 中间小窗不足3.5秒给出提示；两次缩放之间至少隔0.3秒',
+ '相邻小窗镜头保持同一形状（圆窗/矩形窗不来回换）',
+ '图文让位：人物窗放大前图文先退场，缩小后等人物窗让出动画包络+24px 再进场；真人全屏金句卡在放大停稳后进场、缩小开始前退场；无空位时隐藏人物窗',
+ '统一 SMOOTH 缓动，位置/尺寸/圆角/透明度逐帧连续，单帧边缘位移不超过画面长边10%，不闪烁',
+];
+export function lintPresenter(plan,T,errors,warnings){
+  const caps=plan.captions||[],fps=T.fps,[W,H]=T.canvas;
+  for(const s of T.scenes)if(s.scene.overlay&&!['sticker','type'].includes(s.scene.kind))errors.push(`镜头${s.i+1}（${s.scene.kind}）设为全屏人物：全屏只用于观点/金句/情绪镜头，数据/实景/轮播镜头请用小窗`);
+  for(const c of T.changes){
+    const cap=caps.find(x=>c.at>x.start+.15&&c.at<x.end-.15);
+    if(cap)errors.push(`人物窗在${fmt(c.at)}${ZH_WIN[c.from.kind]}→${ZH_WIN[c.to.kind]}，落在字幕「${cap.text}」句中；切换放在句子边界或停顿处`);
+    const pre=caps.find(x=>c.start>x.start&&c.start<x.end-.3&&x.end<=c.at+.15);
+    if(pre)warnings.push(`人物窗在${fmt(c.start)}提前起动，句尾「${pre.text}」还剩${(pre.end-c.start).toFixed(2)}秒`);
+    for(let t=c.start;t<c.end;t+=1/fps){const a=samplePresenter(T.changes,t,T.canvas),b=samplePresenter(T.changes,t+1/fps,T.canvas);
+      const d=Math.max(Math.abs(a.box[0]-b.box[0]),Math.abs(a.box[1]-b.box[1]),Math.abs(a.box[0]+a.box[2]-b.box[0]-b.box[2]),Math.abs(a.box[1]+a.box[3]-b.box[1]-b.box[3]));
+      if(d>Math.max(W,H)*.1||Math.abs(a.opacity-b.opacity)>.4){errors.push(`人物窗在${fmt(t)}单帧跳动${Math.round(d)}px，缩放不连续`);break;}}
+  }
+  // 状态段（全屏/小窗/隐藏）
+  const segs=[];let cls='full',t0=0;
+  for(const c of T.changes){const k=windowClass(c.to.kind);if(k===cls)continue;segs.push({cls,from:t0,to:c.at});cls=k;t0=c.at;}
+  segs.push({cls,from:t0,to:plan.meta?.duration||t0});
+  const ZH={full:'全屏',small:'小窗',hidden:'隐藏'};
+  segs.forEach((g,i)=>{if(i===0||i===segs.length-1)return;const d=g.to-g.from;
+    if(d<2)errors.push(`人物窗「${ZH[g.cls]}」只保持${d.toFixed(2)}秒（${fmt(g.from)}–${fmt(g.to)}），相邻镜头来回切；合并镜头或保持同一状态`);
+    else if(g.cls==='small'&&segs[i-1].cls==='full'&&segs[i+1].cls==='full'&&d<3.5)warnings.push(`人物窗 全屏→小窗→全屏 中间只隔${d.toFixed(2)}秒，放大缩小过于频繁`);});
+  for(let i=1;i<T.changes.length;i++){const a=T.changes[i-1],b=T.changes[i];if(b.start-a.end<.3&&b.at-a.at<1.2)errors.push(`人物窗在${fmt(a.at)}与${fmt(b.at)}连续变化，两次缩放挤在一起`);}
+  const sc=plan.scenes||[];
+  for(let i=1;i<sc.length;i++){const a=T.scenes[i-1].state.kind,b=T.scenes[i].state.kind;if(['circle','rect'].includes(a)&&['circle','rect'].includes(b)&&a!==b&&Math.abs(sc[i-1].to-sc[i].from)<.05)warnings.push(`镜头${i}→${i+1}人物小窗由${ZH_WIN[a]}换成${ZH_WIN[b]}，相邻小窗保持同一形状更稳`);}
+}
+// 色彩多样性：按时长统计色调占比，单一色调>60%报错、>45%提示；15秒以上至少用3种色调。
+export function lintTone(plan,T,errors,warnings){
+  for(const [i,s] of (plan.scenes||[]).entries())if(s.tone!==undefined&&!isTone(s.tone))errors.push(`镜头${i+1}色调「${s.tone}」不存在，可选 ${Object.keys(TONES).join('/')}`);
+  const shares=toneShares(T),list=Object.entries(shares);if(!list.length)return shares;
+  const [top,v]=list[0],pct=Math.round(v*100),long=(plan.meta?.duration||0)>=15&&(plan.scenes||[]).length>=3;
+  if(!long)return shares;
+  if(v>.6)errors.push(`色调「${TONES[top].zh}」占全片${pct}%，颜色过于单一；按卡片语义轮换或给镜头指定 tone`);
+  else if(v>.45)warnings.push(`色调「${TONES[top].zh}」占全片${pct}%，偏多；可再轮换一些`);
+  if((plan.meta?.duration||0)>=15&&list.length<3)warnings.push(`全片只用了${list.length}种色调，建议至少3种（黑金/冰蓝/青绿/暖橙/淡紫）`);
+  return shares;
+}
+
 const REVIEW_KEYS=['foreigners','rmb','flags','religious','textInImage'];
 const CTA=/关注|点赞|三连|转发|收藏|评论区|一键/;
 // 分镜阶段的设计静态检查：渲染前发现问题，不靠先渲染再看。返回 errors（阻止导出）与 warnings。
@@ -150,11 +243,8 @@ export function lintDesign(ep, {peak=peakOf,blue=blueRatio}={}) {
     else if(!c.text.includes(c.key))errors.push(`${label}的重点词「${c.key}」不在字幕里`);
     if(n(c.text).length>G.maxChars)warnings.push(`${label}超过${G.maxChars}字，导出时会拆成两段单行`);
   }
-  const overlap=(a,b)=>a[0]<b[0]+b[2]&&a[0]+a[2]>b[0]&&a[1]<b[1]+b[3]&&a[1]+a[3]>b[1];
-  const events=[];
   for(const [i,s] of (plan.scenes||[]).entries()) {
     const label=`镜头${i+1}`, nodes=[...(s.items||[]),...(s.summary?[s.summary]:[])];
-    events.push(s.from,s.to,...nodes.map(x=>x.at));
     const texts=[s.title,s.accent,...nodes.map(x=>x.text)].filter(Boolean);
     const total=texts.reduce((sum,x)=>sum+n(x).length,0);
     if(total>20)errors.push(`${label}一屏文字${total}字，超过20字；删减到关键词`);
@@ -168,22 +258,12 @@ export function lintDesign(ep, {peak=peakOf,blue=blueRatio}={}) {
         if(b.includes(a)&&a.length/b.length>=.8)errors.push(`${label}「${x.text}」与同屏字幕「${c.text}」重复；包装只摘关键词`);
       }
     }
-    const p=s.placement||{x:0,y:0,scale:1},move=([x,y,w,h])=>[x*p.scale+p.x,y*p.scale+p.y,w*p.scale,h*p.scale];
-    if(s.overlay) {
-      const box=move(G.overlayBox);
-      if(overlap(box,faceBox))errors.push(`${label}真人上的包装压到人脸区，向下移或改小`);
-    } else {
-      // 大卡片碰撞检测（规划阶段）：不出画布、不压字幕区与平台占用区；与人物窗相交时人物窗会被隐藏，给出提示。
-      const sub=plan.meta?.subtitle?[plan.meta.subtitle.x,plan.meta.subtitle.y,plan.meta.subtitle.width,90]:G.subtitle;
-      for(const [name,box] of [['大卡片',move(G.hero)],['标题',move(G.heading)]]){
-        if(box[0]<0||box[1]<0||box[0]+box[2]>G.W||box[1]+box[3]>G.H)errors.push(`${label}${name}超出画布`);
-        if(overlap(box,[sub[0],sub[1]-24,sub[2],sub[3]+24]))errors.push(`${label}${name}压到字幕区`);
-        if(G.platform.some(z=>overlap(box,z)))errors.push(`${label}${name}进入平台占用区（顶部/右侧按钮/底部文案）`);
-        if(s.pip==='circle'||s.pip==='rect'){const [dx,dy,dw,dh]=G.dock[s.pip],x=s.presenter?.x??dx,y=s.presenter?.y??dy;
-          if(overlap(box,[x-36,y-36,dw+72,dh+72]))warnings.push(`${label}${name}与人物窗相交，导出时人物窗会隐藏；挪开图文或人物窗`);}
-      }
-    }
   }
+  // 动画全程碰撞、字号比例、人物窗规则、色彩多样性（规则与渲染共用 rules.mjs）
+  const T=planTiming(plan);
+  lintLayout(plan,T,errors,warnings);
+  lintPresenter(plan,T,errors,warnings);
+  lintTone(plan,T,errors,warnings);
   const assets=new Map((registry.assets||[]).map(a=>[a.id,a])), byFile=new Map((registry.assets||[]).map(a=>[a.file,a]));
   const used=new Set([...(plan.scenes||[]).flatMap(s=>[s.assetId,...(s.items||[]).map(i=>i.assetId),...(s.slides||[]).map(i=>i.assetId)]),byFile.get(plan.background)?.id].filter(Boolean));
   // 画面充实度与色调（规划阶段）：实景镜头占比、铺底实景是否偏蓝、没有实景的纯文字镜头。
@@ -194,15 +274,52 @@ export function lintDesign(ep, {peak=peakOf,blue=blueRatio}={}) {
   if(bgFile){const r=blue(bgFile);if(r>.45)errors.push(`铺底实景偏蓝（蓝色像素${Math.round(r*100)}%），换暖调或黄昏/室内实景`);else if(r>.25)warnings.push(`铺底实景蓝色像素${Math.round(r*100)}%，偏冷；渲染会压暖，最好换暖调素材`);}
   for(const id of used){const a=assets.get(id);if(!a)continue;
     if(!a.review||REVIEW_KEYS.some(k=>a.review[k]!==false))errors.push(`素材${id}缺少审核标记或未通过：review 需写明 ${REVIEW_KEYS.join('/')} 均为 false（无外国人、无人民币、无国旗国徽、无宗教建筑、图片不带字）`);}
-  const peaks=new Map();
+  // 音效：授权、音量、峰值与画面动作对位（±0.12秒）、彼此不叠、关键转场有音效。
+  const motion=motionEvents(T),events=[...motion.map(e=>e.t),...(plan.scenes||[]).flatMap(s=>[s.from,s.to])];
+  const peaks=new Map(),hits=[];
   for(const [i,s] of (plan.sfx||[]).entries()) {
     const label=`音效${i+1}（${s.file}）`, a=byFile.get(s.file);
     if(!a||!/CC0|自录|自制/i.test(a.license||''))errors.push(`${label}需登记来源，授权须为 CC0 或自录`);
     if(s.volume>.35)errors.push(`${label}音量${s.volume}过高，压在人声下（≤0.35）`);
     const file=ep.assetPaths?.get(s.file);if(!file)continue;
     if(!peaks.has(file))peaks.set(file,peak(file));
-    const hit=s.at+peaks.get(file),near=Math.min(...events.map(e=>Math.abs(e-hit)));
+    const hit=s.at+peaks.get(file),near=Math.min(...events.map(e=>Math.abs(e-hit)));hits.push({hit,label});
     if(!(near<=.12))errors.push(`${label}峰值落在${hit.toFixed(2)}秒，离最近的画面动作${near.toFixed(2)}秒；起播时间 = 动作时间 − 峰值偏移${peaks.get(file).toFixed(2)}秒`);
   }
+  hits.sort((a,b)=>a.hit-b.hit).forEach((h,i,arr)=>{if(i&&h.hit-arr[i-1].hit<.15)warnings.push(`${arr[i-1].label}与${h.label}峰值只差${(h.hit-arr[i-1].hit).toFixed(2)}秒，会糊在一起`);});
+  if(plan.sfx?.length){const key=motion.filter(e=>/relay|zoom|slide|tunnelPush/.test(e.type)&&e.t<(plan.meta?.duration??Infinity)-.05),miss=key.filter(e=>!hits.some(h=>Math.abs(h.hit-e.t)<=.12));
+    if(miss.length)warnings.push(`${miss.length}个关键动作没有音效：${miss.slice(0,4).map(e=>`${e.label}@${e.t.toFixed(2)}`).join('、')}${miss.length>4?'…':''}（scripts/sfx-plan.mjs 可自动生成）`);}
+  else if(motion.length)warnings.push('本期还没有音效轨；运行 node scripts/fetch-sfx.mjs 与 node scripts/sfx-plan.mjs 自动生成');
   return {errors,warnings};
+}
+
+// ======== 音效：类别、事件映射与自动编排（规划阶段生成 plan.sfx） ========
+// 每类音效每期现搜（Freesound「Creative Commons 0」），模板不内置音效文件；音量是相对人声归一后的增益（≤0.35）。
+export const SFX_CATS={
+ whoosh:{zh:'接力推移',queries:['swoosh pass','swish transition'],dur:[.3,1.4],volume:.16,pri:8},
+ depth:{zh:'纵深推进',queries:['fast whoosh','whoosh quick'],dur:[.3,1.4],volume:.15,pri:7},
+ swell:{zh:'人物窗放大/缩小',queries:['soft whoosh','whoosh air soft'],dur:[.3,1.6],volume:.13,pri:9},
+ slide:{zh:'轮播切换',queries:['card slide','swipe whoosh short','swish short'],dur:[.12,.9],volume:.12,pri:5},
+ pop:{zh:'卡片入场',queries:['ui pop soft','soft pop click'],dur:[.05,.6],volume:.15,pri:4},
+ count:{zh:'数字计数',queries:['counter ticking','digital counter'],dur:[.2,1.5],volume:.1,pri:3},
+ check:{zh:'打勾',queries:['soft ding','light bell ding'],dur:[.2,1.6],volume:.14,pri:6},
+ strike:{zh:'划掉/打叉',queries:['marker swipe','pen strike swipe','swipe'],dur:[.1,.8],volume:.13,pri:6},
+ shimmer:{zh:'金句卡',queries:['shimmer sparkle soft','magic shimmer short'],dur:[.2,1.6],volume:.13,pri:7},
+};
+export const SFX_FOR_EVENT={zoomIn:'swell',zoomOut:'swell',relayPush:'whoosh',relayDepth:'depth',tunnelPush:'slide',slide:'slide',cardIn:'pop',quoteIn:'shimmer',countEnd:'count',check:'check',strike:'strike',item:'pop'};
+// 自动编排：动作事件 → 类别 → 本期登记的音效文件；起播 = 动作时间 − 峰值偏移；高优先级先占位，0.3 秒内不再叠低优先级音效。
+export function planSfx(plan,registry,peakOfFile,{minGap=.3}={}){
+  const T=planTiming(plan),files={};
+  for(const a of registry.assets||[])for(const tag of a.tags||[])if(tag.startsWith('sfx:')&&!files[tag.slice(4)])files[tag.slice(4)]=a.file;
+  const events=motionEvents(T).map(e=>({...e,cat:SFX_FOR_EVENT[e.type]})).filter(e=>e.cat&&files[e.cat]&&e.t<(plan.meta?.duration??Infinity)-.05);
+  events.sort((a,b)=>SFX_CATS[b.cat].pri-SFX_CATS[a.cat].pri||a.t-b.t);
+  const chosen=[];
+  for(const e of events){
+    if(chosen.some(c=>Math.abs(c.t-e.t)<minGap))continue;
+    const peak=peakOfFile(files[e.cat]),at=+(e.t-peak).toFixed(3);
+    if(at<0||at>=(plan.meta?.duration||Infinity))continue;
+    const volume=e.type==='item'?Math.min(.1,SFX_CATS[e.cat].volume):SFX_CATS[e.cat].volume;
+    chosen.push({t:e.t,at,file:files[e.cat],volume,kind:e.cat,event:e.type,label:e.label,peak:+peak.toFixed(3)});
+  }
+  return chosen.sort((a,b)=>a.at-b.at).map(({t,...x})=>({...x,hit:+t.toFixed(3)}));
 }

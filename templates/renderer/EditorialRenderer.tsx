@@ -1,7 +1,8 @@
 import React from "react";
 import {AbsoluteFill, Audio, Img, Html5Video, Sequence, cancelRender, continueRender, delayRender, getInputProps, getRemotionEnvironment, interpolate, interpolateColors, staticFile, useCurrentFrame, useVideoConfig} from "remotion";
-import {buildPresenterTimeline,fullWindow,samplePresenter,WindowState} from "./presenterTimeline";
-import {C,CLAMP,DUR,EASE,GOLD_TEXT,GRAIN,INK_TEXT,R,SMOOTH,SURFACE,T,TEXTURE_BG,UI_FONT,enter,mix} from "./design";
+import {samplePresenter} from "./presenterTimeline";
+import {DEPTH,accentSize,planTiming,sceneLayout,titleSize,toneGlowAt,tunnelCard} from "./rules.mjs";
+import {C,CLAMP,DUR,EASE,GRAIN,INK_TEXT,R,SMOOTH,TEXTURE_BG,UI_FONT,enter,mix,rgba,toneOf} from "./design";
 import {Layout,layoutFor,sceneBoxes} from "./layout";
 import {MgDef,iconFor,mgFor,mgPicks,numberOf,ordinalOf} from "./semantics";
 import {Ambient,Badge,CountText,Foreground,Icon,Ring} from "./ornaments";
@@ -26,49 +27,21 @@ const L:Layout=layoutFor(plan.meta.aspect),W=L.W,H=L.H,fs=(n:number)=>Math.round
 const mediaFile=(file:string)=>assetBase?`${assetBase}/${file.split("/").map(encodeURIComponent).join("/")}`:staticFile(file);
 const SOURCE=sourceUrl;
 const scenes=plan.scenes;
-const overlaps=(a:readonly number[],b:readonly number[],gap=24)=>a[0]<b[0]+b[2]+gap&&a[0]+a[2]+gap>b[0]&&a[1]<b[1]+b[3]+gap&&a[1]+a[3]+gap>b[1];
 const dock=L.dock;
-
-// 人物窗与画面元素共用占用矩形；无空位时隐藏人物。
-function safePip(scene:EditorialScene){
-  if(scene.pip==="hidden"||scene.overlay)return "hidden";
-  const [dx,dy,w,h]=dock[scene.pip],x=scene.presenter?.x??dx,y=scene.presenter?.y??dy,box=[x-12,y-12,w+24,h+24];
-  return sceneBoxes(L,scene).some(content=>overlaps(content,box))||L.platform.some(zone=>overlaps(zone,box,0))?"hidden":scene.pip;
-}
-const boundaries=[...new Set(scenes.flatMap(scene=>[scene.from,scene.to]))].sort((a,b)=>a-b);
-const presenterChanges=buildPresenterTimeline(boundaries.map(at=>{
-  const scene=scenes.find(scene=>at+.0001>=scene.from&&at+.0001<scene.to);
-  if(!scene||scene.overlay)return {at,target:fullWindow(W,H)};
-  const shape=safePip(scene);
-  const target:WindowState=shape==="hidden"?{kind:"hidden",box:[0,0,W,H,0],opacity:0}:{kind:shape,box:[scene.presenter?.x??dock[shape][0],scene.presenter?.y??dock[shape][1],...dock[shape].slice(2)] as WindowState["box"],opacity:1};
-  return {at,target};
-}),CANVAS);
-const morphAt=(time:number)=>presenterChanges.find(change=>Math.abs(change.at-time)<.001&&change.morph);
-
-// 转场规划：相邻且人物窗不缩放的两个镜头做「接力」，同一期只用推移/纵深两种，相邻交替不重复；
-// 交接帧在两镜分界点（中点），统一 SMOOTH 缓动。人物窗放大前内容「穿越」淡出，人物窗缩小后内容再升起。
-type Relay={style:"push"|"depth";at:number};
-const relayIn=new Map<EditorialScene,Relay>(),relayOut=new Map<EditorialScene,Relay>();
-{let last:"push"|"depth"="depth";
- for(let i=1;i<scenes.length;i++){const a=scenes[i-1],b=scenes[i];
-  if(Math.abs(a.to-b.from)<.05&&!a.overlay&&!b.overlay&&!morphAt(b.from)){last=last==="push"?"depth":"push";const r={style:last,at:b.from};relayOut.set(a,r);relayIn.set(b,r);}}}
+// 统一时间规划（rules.mjs，规划检查共用）：人物窗状态与缩放、接力转场、内容进退场时间窗（人物窗让出包络+24px 后才进场、
+// 放大碰到包络前退场完毕）、子项出场、轮播片（≤5 张）、色调轮换。
+const timing=planTiming(plan);
+const presenterChanges=timing.changes;
+const ST=new Map(timing.scenes.map(s=>[s.scene as EditorialScene,s]));
+const st=(scene:EditorialScene)=>ST.get(scene)!;
 const HALF=DUR.handoff/2;
-const contentStart=(scene:EditorialScene)=>{
-  if(relayIn.has(scene))return scene.from-.1;
-  const change=morphAt(scene.from);
-  // 人物窗缩小让位：内容在缩放中点开始升起，被让出的空间正好接住内容。
-  if(change&&!scene.overlay&&change.to.kind!=="full")return (change.start+change.end)/2;
-  return change?change.end-.12:scene.from;
-};
-// 退场在人物窗开始变化之前完成。
-const contentEnd=(scene:EditorialScene)=>{
-  if(relayOut.has(scene))return scene.to+HALF;
-  const change=morphAt(scene.to);
-  // 人物窗放大：内容在窗后向前穿越淡出，窗口扩张盖过内容，交接在缩放中点。
-  if(change&&!scene.overlay&&change.to.kind==="full")return (change.start+change.end)/2;
-  return change?Math.min(scene.to,change.start+.06):scene.to;
-};
-const itemAt=(scene:EditorialScene,i:number)=>Math.max(scene.items[i].at,contentStart(scene)+.12+i*.12);
+const morphAt=(time:number)=>presenterChanges.find(change=>Math.abs(change.at-time)<.001&&change.morph);
+const contentStart=(scene:EditorialScene)=>st(scene).start;
+const contentEnd=(scene:EditorialScene)=>st(scene).end;
+const itemAt=(scene:EditorialScene,i:number)=>st(scene).items[i];
+const LAYOUTS=new Map(timing.scenes.map(s=>[s.scene as EditorialScene,sceneLayout(L,s,timing)]));
+const lay=(scene:EditorialScene)=>LAYOUTS.get(scene)!;
+const toneFor=(scene:EditorialScene)=>{const k=st(scene).tone;return toneOf(k==="duo"?"gold":k);};
 function frameSource(asset:string,time:number){
   if(!getRemotionEnvironment().isRendering)return null;
   const base=getInputProps<{sourceFrameBase?:string}>().sourceFrameBase;
@@ -89,8 +62,6 @@ const Media:React.FC<{image?:string;video?:string;from:number;videoStart?:number
   const still=frameSource(video,Math.max(0,t-from)+videoStart);
   return still?<Img src={still} style={st}/>:<Sequence from={Math.round(from*plan.meta.fps)} premountFor={plan.meta.fps} style={{width:"100%",height:"100%",overflow:"hidden"}}><Html5Video muted pauseWhenBuffering src={mediaFile(video)} trimBefore={Math.round(videoStart*plan.meta.fps)} style={st}/></Sequence>;
 };
-const Chip:React.FC<{children:React.ReactNode;tone?:"gold"|"dim";style?:React.CSSProperties}>=({children,tone="dim",style})=> <div style={{display:"inline-flex",alignItems:"center",gap:10,padding:"7px 16px 8px",borderRadius:R.pill,fontFamily:UI_FONT,fontWeight:700,fontSize:fs(T.label),letterSpacing:2,color:tone==="gold"?C.gold:C.inkDim,background:tone==="gold"?"rgba(232,194,122,.16)":"rgba(255,255,255,.08)",...style}}>{children}</div>;
-const IconDisc:React.FC<{name:ReturnType<typeof iconFor>;t:number;at:number;size?:number;style?:React.CSSProperties}>=({name,t,at,size=64,style})=>name?<div style={{width:size,height:size,borderRadius:size/2,display:"grid",placeItems:"center",background:"rgba(18,15,12,.55)",boxShadow:"0 10px 24px rgba(0,0,0,.4)",opacity:enter(t,at,.3),transform:`scale(${mix(.6,1,enter(t,at,.55,EASE.back))})`,flexShrink:0,...style}}><Icon name={name} t={t} at={at+.05} size={size*.56}/></div>:null;
 
 // MG 信息块组：按本镜文字自动挑选（semantics.ts MG_LIBRARY），错峰弹入；不加字，数值只读原文。
 const picksOf=(texts:(string|undefined)[],max:number,skip:string[]=[])=>mgPicks(texts,max,skip);
@@ -107,76 +78,78 @@ const carouselSlides=(scene:EditorialScene)=>{
   return out.sort((a,b)=>a.at-b.at);
 };
 // 标题：相邻接力时金色短条常驻不动，旧标题向上滚出、新标题从下滚入，交接在分界点。
+// 标题：接力时旧标题先向上滚出、新标题再从下滚入（顺序交接，不重叠），交接点在分界处。
 const Heading:React.FC<{scene:EditorialScene;t:number}>=({scene,t})=>{
   if(!scene.title&&!scene.accent)return null;
-  const rin=relayIn.get(scene),rout=relayOut.get(scene),at=contentStart(scene);
-  const inP=rin?SMOOTH((t-(rin.at-HALF))/DUR.handoff):1,outP=rout?SMOOTH((t-(rout.at-HALF))/DUR.handoff):0;
-  const size=fs(T.title(scene.title?.length||0));
+  const s=st(scene),rin=s.relayIn,rout=s.relayOut,at=s.start,tone=toneFor(scene);
+  const inP=rin?SMOOTH((t-rin.at)/HALF):1,outP=rout?SMOOTH((t-(rout.at-HALF))/HALF):0;
+  const size=titleSize(L,scene.title);
   return <div data-layout="heading" style={{position:"absolute",left:L.heading.x,top:L.heading.y,width:L.heading.w}}>
     <div style={{overflow:"hidden",paddingBottom:8,marginBottom:-8}}>
       <div style={{transform:`translateY(${(1-inP)*110-outP*110}%)`,opacity:Math.min(inP,1-outP)}}>
-        {scene.title&&<div style={{fontSize:size,fontWeight:900,lineHeight:1.12,letterSpacing:-1,filter:"drop-shadow(0 10px 22px rgba(0,0,0,.45))"}}>{rin?<span style={gradientText(INK_TEXT)}>{scene.title}</span>:<Reveal text={scene.title} t={t} at={at+.06}/>}</div>}
-        {scene.accent&&<div style={{fontSize:fs(52),lineHeight:1.2,marginTop:12}}><Reveal text={scene.accent} t={t} at={at+.2} fill={GOLD_TEXT}/></div>}
+        {scene.title&&<div style={{fontSize:size,fontWeight:900,lineHeight:1.12,letterSpacing:-1,whiteSpace:"nowrap",filter:"drop-shadow(0 10px 22px rgba(0,0,0,.45))"}}>{rin?<span style={gradientText(INK_TEXT)}>{scene.title}</span>:<Reveal text={scene.title} t={t} at={at+.06}/>}</div>}
+        {scene.accent&&<div style={{fontSize:accentSize(L),lineHeight:1.2,marginTop:12,whiteSpace:"nowrap"}}><Reveal text={scene.accent} t={t} at={at+.2} fill={tone.text}/></div>}
       </div>
     </div>
   </div>;
 };
+const tonesOf=(scene:EditorialScene)=>st(scene).slideTones.map(k=>toneOf(k));
 const ImageCards:React.FC<{scene:EditorialScene;t:number}>=({scene,t})=>{
-  const slides=carouselSlides(scene),defFor=(sl:Slide)=>picksOf([sl.text,sl.sourceText],1,["podium"])[0];
-  if(slides.filter(s=>s.image||s.video).length>=2)return <ImageCarousel L={L} fs={fs} t={t} from={scene.from} Media={Media} slides={slides} Words={Words} defFor={defFor}/>;
+  const s=st(scene),l=lay(scene),defFor=(sl:Slide)=>picksOf([sl.text,sl.sourceText],1,["podium"])[0];
+  if(s.mode==="carousel")return <ImageCarousel L={L} layouts={l.slides!} tones={tonesOf(scene)} t={t} from={scene.from} Media={Media} slides={s.slides as Slide[]} Words={Words} defFor={defFor}/>;
   // 只有一张实景时退回一张媒体大卡，避免再摊成小方块。
   const last=scene.items.at(-1);
-  return <MediaHero L={L} fs={fs} t={t} at={contentStart(scene)} from={scene.from} Media={Media} media={sceneMedia(scene)} text={last?.text} def={picksOf(sceneTexts(scene),1)[0]} Words={Words}/>;
+  return <MediaHero L={L} layout={l} tone={toneFor(scene)} t={t} at={s.start} from={scene.from} Media={Media} media={sceneMedia(scene)} text={last?.text} def={picksOf(sceneTexts(scene),1)[0]} Words={Words}/>;
 };
 const TypeScene:React.FC<{scene:EditorialScene;t:number}>=({scene,t})=>{
   const at=contentStart(scene),items=scene.items.map((it,i)=>({text:it.text,at:itemAt(scene,i)}));
+  if(scene.overlay)return <QuoteBar layout={lay(scene)} tone={toneFor(scene)} t={t} start={contentStart(scene)} items={items} Words={Words}/>;
   const media=asSlide({image:scene.image||plan.background,video:scene.video,videoStart:scene.videoStart,crop:scene.crop},at);
   const def=picksOf([scene.items.at(-1)?.text,scene.items.at(-1)?.sourceText,...sceneTexts(scene)],1)[0];
-  if(scene.overlay){
-    const [bx,by,bw,bh]=L.overlayBox;
-    return <QuoteBar box={[bx,by,bw,bh]} fs={fs} t={t} items={items} Words={Words}/>;
-  }
-  return <DataHero L={L} fs={fs} t={t} at={at} from={scene.from} Media={Media} media={media} items={items} def={def} Words={Words}/>;
+  return <DataHero L={L} layout={lay(scene)} tone={toneFor(scene)} t={t} at={at} from={scene.from} Media={Media} media={media} items={items} def={def} Words={Words}/>;
 };
 const Stickers:React.FC<{scene:EditorialScene;t:number}>=({scene,t})=>{
-  const box=scene.overlay?L.overlayBox:L.hero,marks=mgFor(scene).marks;
+  const marks=st(scene).marks;
   const items=scene.items.map((it,i)=>({text:it.text,at:itemAt(scene,i),ok:marks?.[i]}));
-  return <QuoteBar box={box} fs={fs} t={t} items={items} Words={Words}/>;
+  return <QuoteBar layout={lay(scene)} tone={toneFor(scene)} t={t} start={contentStart(scene)} items={items} Words={Words}/>;
 };
 const Compare:React.FC<{scene:EditorialScene;t:number}>=({scene,t})=>{
-  const [a,b]=scene.items,aAt=itemAt(scene,0),bAt=b?itemAt(scene,1):aAt+1,mg=mgFor(scene);
+  const [a,b]=scene.items,aAt=itemAt(scene,0),bAt=b?itemAt(scene,1):aAt+1;
   if(!a)return null;
-  return <CompareHero L={L} fs={fs} t={t} aAt={aAt} bAt={bAt} from={scene.from} Media={Media} a={asSlide(a,aAt)} b={b?asSlide(b,bAt):undefined} balance={mg.balance} marks={mg.marks} Words={Words}/>;
+  return <CompareHero L={L} layout={lay(scene)} t={t} aAt={aAt} bAt={bAt} from={scene.from} Media={Media} a={asSlide(a,aAt)} b={b?asSlide(b,bAt):undefined} Words={Words}/>;
 };
 const Broll:React.FC<{scene:EditorialScene;t:number}>=({scene,t})=>{
-  const slides=carouselSlides(scene),defFor=(sl:Slide)=>picksOf([sl.text,sl.sourceText,scene.sourceText],1)[0];
-  if(slides.filter(s=>s.image||s.video).length>=2)return <DepthTunnel L={L} fs={fs} t={t} from={scene.from} Media={Media} slides={slides} Words={Words} defFor={defFor}/>;
-  return <MediaHero L={L} fs={fs} t={t} at={contentStart(scene)} from={scene.from} Media={Media} media={sceneMedia(scene)} text={scene.items[0]?.text} def={picksOf(sceneTexts(scene),1)[0]} Words={Words}/>;
+  const s=st(scene),l=lay(scene),defFor=(sl:Slide)=>picksOf([sl.text,sl.sourceText,scene.sourceText],1)[0];
+  if(s.mode==="tunnel")return <DepthTunnel L={L} layouts={l.slides!} tones={tonesOf(scene)} card={tunnelCard(L)} t={t} from={scene.from} Media={Media} slides={s.slides as Slide[]} Words={Words} defFor={defFor}/>;
+  return <MediaHero L={L} layout={l} tone={toneFor(scene)} t={t} at={s.start} from={scene.from} Media={Media} media={sceneMedia(scene)} text={scene.items[0]?.text} def={picksOf(sceneTexts(scene),1)[0]} Words={Words}/>;
 };
 const Focus:React.FC<{scene:EditorialScene;t:number}>=({scene,t})=>{
   const item=scene.items.filter((_,i)=>t>=itemAt(scene,i)).at(-1)??scene.items[0];
   const at=item?itemAt(scene,scene.items.indexOf(item)):contentStart(scene);
   const def=picksOf([item?.text,item?.sourceText,scene.sourceText],1)[0];
-  return <MediaHero L={L} fs={fs} t={t} at={at} from={scene.from} Media={Media} media={sceneMedia(scene)} text={item?.text} def={def} Words={Words}/>;
+  return <MediaHero L={L} layout={lay(scene)} tone={toneFor(scene)} t={t} at={contentStart(scene)} textAt={at} from={scene.from} Media={Media} media={sceneMedia(scene)} text={item?.text} def={def} Words={Words}/>;
 };
 const SceneBackdrop:React.FC<{scene:EditorialScene;t:number}>=({scene,t})=>{
   const i=SMOOTH((t-(scene.from-HALF))/DUR.handoff),o=SMOOTH((t-(scene.to-HALF))/DUR.handoff);
   return <AbsoluteFill style={{opacity:i*(1-o)}}>
-    <AbsoluteFill style={scene.kind==="band"?{filter:"blur(30px) brightness(.55) saturate(.8) sepia(.25)",transform:"scale(1.2)"}:{overflow:"hidden",transform:`scale(${mix(1.08,1,i)*mix(1,1.05,o)})`}}><Media image={scene.image} video={scene.kind==="focus"?scene.video:undefined} videoStart={scene.videoStart} from={scene.from} t={t} crop={scene.crop} scale={1.1-enter(t,scene.from,scene.to-scene.from+.4,EASE.move)*.06}/></AbsoluteFill>
+    <AbsoluteFill style={scene.kind==="band"?{filter:"blur(30px) brightness(.58) saturate(.85)",transform:"scale(1.2)"}:{overflow:"hidden",transform:`scale(${mix(1.08,1,i)*mix(1,1.05,o)})`}}><Media image={scene.image} video={scene.kind==="focus"?scene.video:undefined} videoStart={scene.videoStart} from={scene.from} t={t} crop={scene.crop} scale={1.1-enter(t,scene.from,scene.to-scene.from+.4,EASE.move)*.06}/></AbsoluteFill>
     <AbsoluteFill style={{background:scene.kind==="band"?"linear-gradient(180deg,rgba(16,13,10,.55),rgba(16,13,10,.2) 45%,rgba(8,6,4,.92))":L.aspect==="16:9"?"linear-gradient(90deg,rgba(12,10,8,.9) 0%,rgba(12,10,8,.45) 45%,rgba(12,10,8,.1) 70%),linear-gradient(180deg,rgba(12,10,8,.5),transparent 30%,transparent 70%,rgba(12,10,8,.8))":"linear-gradient(180deg,rgba(12,10,8,.82) 0%,rgba(12,10,8,.18) 34%,rgba(12,10,8,.12) 50%,rgba(12,10,8,.78) 74%,rgba(12,10,8,.94) 100%)"}}/>
   </AbsoluteFill>;
 };
-// 镜头内容：标题与主体分开运动。主体在接力时推移或纵深交接；人物窗放大前做「穿越」淡出。
+// 镜头内容：标题与主体分开运动。接力为顺序交接：旧镜头在分界前半拍推走/后退淡出，新镜头在分界后半拍推入/由远及近，
+// 两张大卡不同时出现；人物窗放大前内容向前「穿越」淡出（缩放只 3.5%），全部用同一条 SMOOTH 缓动。
 const SceneContent:React.FC<{scene:EditorialScene;t:number}>=({scene,t})=>{
-  const rin=relayIn.get(scene),rout=relayOut.get(scene),end=contentEnd(scene),zoomOut=!rout&&!scene.overlay&&!!morphAt(scene.to)&&morphAt(scene.to)!.to.kind==="full";
+  const s=st(scene),rin=s.relayIn,rout=s.relayOut,end=s.end,zoomOut=!rout&&!scene.overlay&&!!morphAt(scene.to)&&morphAt(scene.to)!.to.kind==="full";
+  const [vx,vy]=L.relay;
   let tf="",op=1,blur=0,inOp=1,exitOp=1,exitBlur=0;
-  if(rin){const r=SMOOTH((t-(rin.at-HALF))/DUR.handoff);op*=r;if(rin.style==="push")tf+=`translate3d(0,${(1-r)*80}px,0) `;else{tf+=`scale(${mix(1.08,1,r)}) `;blur+=(1-r)*8;}}
-  else{inOp=enter(t,contentStart(scene)-.04,.24);op*=inOp;}
-  if(rout){const q=SMOOTH((t-(rout.at-HALF))/DUR.handoff);op*=1-q;if(rout.style==="push")tf+=`translate3d(0,${-q*80}px,0) `;else{tf+=`scale(${mix(1,.92,q)}) `;blur+=q*8;}}
-  else{const q=interpolate(t,zoomOut?[scene.to-.24,end]:[end-DUR.exit,end],[0,1],{...CLAMP,easing:zoomOut?SMOOTH:EASE.exit});exitOp=1-q;exitBlur=q*6;op*=1-q;if(zoomOut){tf+=`scale(${mix(1,1.07,q)}) `;blur+=q*8;}else{tf+=`translate3d(0,${-q*22}px,0) `;blur+=q*6;}}
+  if(rin){const r=SMOOTH((t-rin.at)/HALF);op*=r;inOp=r>0?1:0;if(rin.style==="push")tf+=`translate3d(${(1-r)*vx}px,${(1-r)*vy}px,0) `;else{tf+=`scale(${mix(1+DEPTH,1,r)}) `;blur+=(1-r)*8;}}
+  else{inOp=enter(t,s.start,.24);op*=inOp;}
+  if(rout){const q=SMOOTH((t-(rout.at-HALF))/HALF);op*=1-q;exitOp=q<1?1:0;if(rout.style==="push")tf+=`translate3d(${-q*vx}px,${-q*vy}px,0) `;else{tf+=`scale(${mix(1,1-DEPTH,q)}) `;blur+=q*8;}}
+  else{const q=interpolate(t,[end-DUR.exit,end],[0,1],{...CLAMP,easing:zoomOut?SMOOTH:EASE.exit});exitOp=1-q;exitBlur=q*6;op*=1-q;if(zoomOut){tf+=`scale(${mix(1,1+DEPTH,q)}) `;blur+=q*8;}else{tf+=`translate3d(0,${-q*22}px,0) `;blur+=q*6;}}
   const place=scene.placement?`translate(${scene.placement.x}px,${scene.placement.y}px) scale(${scene.placement.scale})`:"";
   const headOp=inOp*exitOp;
-  const [cx,cy]=scene.overlay?[L.overlayBox[0]+L.overlayBox[2]/2,L.overlayBox[1]+L.overlayBox[3]/2]:[W*.4,H*.55];
+  const box=s.mode==="quote"?lay(scene).box:L.hero,[cx,cy]=[box[0]+box[2]/2,box[1]+box[3]/2];
+  if(op<=.001&&headOp<=.001)return null;
   return <AbsoluteFill data-layout="scene-group" style={{transform:place||undefined,transformOrigin:"0 0"}}>
     {!scene.overlay&&<AbsoluteFill style={{opacity:headOp,filter:exitBlur>.01?`blur(${exitBlur}px)`:undefined}}><Heading scene={scene} t={t}/></AbsoluteFill>}
     <AbsoluteFill style={{opacity:op,transform:tf||undefined,transformOrigin:`${cx}px ${cy}px`,filter:blur>.01?`blur(${blur}px)`:undefined}}>
@@ -191,13 +164,13 @@ const SourceLayer:React.FC<{t:number;style:React.CSSProperties;show:boolean}>=({
 // 底板（meta.backdrop）：auto 默认——有 plan.background（每期按文案上网找的实景）就虚化压暗、暖调铺底；没有就退回暖黑质感底。
 // scene 强制实景铺底；texture 暖黑炭灰+金色柔光+颗粒；blur 原片极度模糊只留色调。旧值 gradient=texture、image=scene。
 const mode=(()=>{const m=plan.meta.backdrop||"auto";if(m==="gradient")return "texture";if(m==="image")return "scene";if(m==="auto")return plan.background?"scene":"texture";if(m==="scene"&&!plan.background)return "texture";return m;})();
-const Backdrop:React.FC<{t:number;amount:number}>=({t,amount})=> <AbsoluteFill style={{background:C.bg}}>
+const Backdrop:React.FC<{t:number;amount:number;glow:readonly number[]}>=({t,amount,glow})=> <AbsoluteFill style={{background:C.bg}}>
   <AbsoluteFill style={{background:TEXTURE_BG}}/>
-  {mode==="scene"&&<AbsoluteFill style={{overflow:"hidden"}}><Img src={mediaFile(plan.background!)} style={{width:"100%",height:"100%",objectFit:"cover",filter:"blur(10px) sepia(.5) saturate(.62) brightness(.5) contrast(1.06)",transform:`scale(${1.14+t/plan.meta.duration*.08}) translate3d(${Math.sin(t*.05)*14}px,${-t*.8}px,0)`}}/>
-    <AbsoluteFill style={{background:"linear-gradient(180deg,rgba(20,14,8,.52) 0%,rgba(16,12,8,.22) 38%,rgba(14,10,6,.4) 64%,rgba(10,8,6,.9) 100%),radial-gradient(900px 700px at 18% 10%,rgba(232,170,90,.18),transparent 65%)"}}/>
-    <AbsoluteFill style={{background:"rgba(120,80,30,.16)",mixBlendMode:"color"}}/></AbsoluteFill>}
-  {mode==="blur"&&<AbsoluteFill style={{opacity:amount,filter:"blur(110px) brightness(.62) saturate(.6) sepia(.35)",transform:"scale(2.6)"}}><SourceLayer t={t} show={amount>.001} style={{width:"100%",height:"100%",objectFit:"cover"}}/></AbsoluteFill>}
-  <Ambient t={t} W={W} H={H} amount={amount}/>
+  {mode==="scene"&&<AbsoluteFill style={{overflow:"hidden"}}><Img src={mediaFile(plan.background!)} style={{width:"100%",height:"100%",objectFit:"cover",filter:"blur(10px) sepia(.16) saturate(.7) brightness(.52) contrast(1.06)",transform:`scale(${1.14+t/plan.meta.duration*.08}) translate3d(${Math.sin(t*.05)*14}px,${-t*.8}px,0)`}}/>
+    <AbsoluteFill style={{background:`linear-gradient(180deg,rgba(20,14,8,.52) 0%,rgba(16,12,8,.22) 38%,rgba(14,10,6,.4) 64%,rgba(10,8,6,.9) 100%),radial-gradient(900px 700px at 18% 10%,${rgba(glow,.18)},transparent 65%)`}}/>
+    <AbsoluteFill style={{background:rgba(glow,.16),mixBlendMode:"color"}}/></AbsoluteFill>}
+  {mode==="blur"&&<AbsoluteFill style={{opacity:amount,filter:"blur(110px) brightness(.62) saturate(.65) sepia(.12)",transform:"scale(2.6)"}}><SourceLayer t={t} show={amount>.001} style={{width:"100%",height:"100%",objectFit:"cover"}}/></AbsoluteFill>}
+  <Ambient t={t} W={W} H={H} amount={amount} glow={glow}/>
   <AbsoluteFill style={{backgroundImage:GRAIN,backgroundSize:"260px 260px",backgroundPosition:`${(Math.floor(t*12)%5)*53}px ${(Math.floor(t*12)%7)*37}px`,opacity:.11}}/>
   <AbsoluteFill style={{boxShadow:`inset 0 0 ${Math.round(Math.min(W,H)*.24)}px rgba(0,0,0,.55)`}}/>
 </AbsoluteFill>;
@@ -230,7 +203,6 @@ const Caption:React.FC<{t:number;opacity:number}>=({t,opacity})=>{
     </div>
   </div>;
 };
-const chapterScenes=scenes.filter(s=>!s.overlay);
 const Video:React.FC=()=>{
   useLocalFont(mediaFile(plan.meta.font||"fonts/AlibabaPuHuiTi-Black.woff2"));
   const frame=useCurrentFrame(),{fps}=useVideoConfig(),t=frame/fps;
@@ -240,13 +212,14 @@ const Video:React.FC=()=>{
   const captionOpacity=morph?Math.max(interpolate(p,[0,.16],[1,0],CLAMP),interpolate(p,[.82,1],[0,1],CLAMP)):1;
   const ambient=Math.max(interpolate(state.box[2],[Math.min(dock.circle[2],dock.rect[2]),W],[1,0],CLAMP),1-state.opacity);
   const visibleScenes=scenes.filter(scene=>t>=scene.from-1&&t<contentEnd(scene)+.05);
-  const inChapter=chapterScenes.some(s=>t>=s.from-HALF&&t<contentEnd(s));
+  // 背景光影随当前镜头色调（冷暖）平滑过渡。
+  const glow=toneGlowAt(timing,t);
   return <AbsoluteFill data-review-canvas style={{background:C.bg,fontFamily:'"Puhui","PingFang SC",sans-serif',fontWeight:900,color:C.ink}}>
-    <Backdrop t={t} amount={ambient}/>
+    <Backdrop t={t} amount={ambient} glow={glow}/>
     {scenes.filter(scene=>(scene.kind==="band"||scene.kind==="focus")&&t>=scene.from-1&&t<scene.to+HALF+.05).map(scene=><SceneBackdrop key={scene.from} scene={scene} t={t}/>)}
     {!getRemotionEnvironment().isRendering&&<Audio src={SOURCE}/>}
     {visibleScenes.filter(scene=>!scene.overlay).map(scene=><SceneContent key={scene.from} scene={scene} t={t}/>)}
-    <Foreground t={t} W={W} H={H} amount={ambient}/>
+    <Foreground t={t} W={W} H={H} amount={ambient} glow={glow}/>
     <Presenter t={t}/>
     {visibleScenes.filter(scene=>scene.overlay).map(scene=><SceneContent key={scene.from} scene={scene} t={t}/>)}
     <Caption t={t} opacity={captionOpacity}/>

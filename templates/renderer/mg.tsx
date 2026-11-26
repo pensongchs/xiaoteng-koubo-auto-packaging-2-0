@@ -2,6 +2,11 @@ import React from "react";
 import {interpolate} from "remotion";
 import {C,CLAMP,EASE,SMOOTH,enter,mix} from "./design";
 import {Glyph,MgDef,Viz,numberOf} from "./semantics";
+import {TONES} from "./rules.mjs";
+import type {Tone} from "./rules.mjs";
+// 当前卡片色调：卡片外壳用 ToneCtx.Provider 包住内容，图形随色调换色（黑金/冰蓝/青绿/暖橙/淡紫）。
+export const ToneCtx=React.createContext<Tone>(TONES.gold);
+const useT=()=>React.useContext(ToneCtx);
 // MG 元素库渲染：实心图形 + 渐变填充 + 光晕，不用装饰性细线。元素定义与自动匹配见 semantics.ts（MG_LIBRARY / mgPicks）。
 const GLYPHS:Record<Glyph,string>={
   house:"M12 3 2 11h3v10h5v-6h4v6h5V11h3z",
@@ -39,24 +44,23 @@ const GLYPHS:Record<Glyph,string>={
   podium:"M9 6h6v16H9zM2 12h6v10H2zM16 16h6v6h-6z",
   check:"M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zM10.6 13.6 7.7 10.7l-1.4 1.4 4.3 4.3 7.1-7.1-1.4-1.4z",
 };
-export const GlyphIcon:React.FC<{name:Glyph;size:number;color?:string;style?:React.CSSProperties}>=({name,size,color=C.gold,style})=>
-  <svg width={size} height={size} viewBox="0 0 24 24" style={{flexShrink:0,filter:`drop-shadow(0 0 6px ${color}55)`,...style}}><path d={GLYPHS[name]} fill={color} fillRule="evenodd"/></svg>;
-const GOLD="url(#mgGold)",Defs=()=> <defs>
-  <linearGradient id="mgGold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={C.goldHi}/><stop offset="1" stopColor={C.goldDeep}/></linearGradient>
-  <radialGradient id="mgGlow"><stop offset="0" stopColor={C.goldHi} stopOpacity=".55"/><stop offset="1" stopColor={C.gold} stopOpacity="0"/></radialGradient>
-</defs>;
+export const GlyphIcon:React.FC<{name:Glyph;size:number;color?:string;style?:React.CSSProperties}>=({name,size,color:c0,style})=>{const T=useT(),color=c0??T.a;return <svg width={size} height={size} viewBox="0 0 24 24" style={{flexShrink:0,filter:`drop-shadow(0 0 6px ${color}55)`,...style}}><path d={GLYPHS[name]} fill={color} fillRule="evenodd"/></svg>;};
+const Defs=()=>{const T=useT();return <defs>
+  <linearGradient id={`mgGold-${T.name}`} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={T.hi}/><stop offset="1" stopColor={T.deep}/></linearGradient>
+  <radialGradient id={`mgGlow-${T.name}`}><stop offset="0" stopColor={T.hi} stopOpacity=".55"/><stop offset="1" stopColor={T.a} stopOpacity="0"/></radialGradient>
+</defs>;};
 const DIM="rgba(255,240,210,.13)";
 // 信息图形：w×h 画布内的实心图形动画。
-export const VizArt:React.FC<{kind:Viz;t:number;at:number;w:number;h:number;opts?:Record<string,unknown>;ratio?:number;glyph?:Glyph}>=({kind,t,at,w,h,opts={},ratio,glyph="house"})=>{
+export const VizArt:React.FC<{kind:Viz;t:number;at:number;w:number;h:number;opts?:Record<string,unknown>;ratio?:number;glyph?:Glyph}>=({kind,t,at,w,h,opts={},ratio,glyph="house"})=>{const T=useT(),GOLD=`url(#mgGold-${T.name})`,GLOW=`url(#mgGlow-${T.name})`;
   const p=enter(t,at,.9,EASE.out),q=enter(t,at,1.2,EASE.move),loop=(t-at)%3/3,cx=w/2,cy=h/2,m=Math.min(w,h);
   const svg=(children:React.ReactNode)=> <svg width={w} height={h} style={{overflow:"visible"}}><Defs/>{children}</svg>;
   switch(kind){
     case "donut":case "gauge":{const r=m*.36,v=(ratio??.62)*q,semi=kind==="gauge",len=semi?.5:1;
       return svg(<g transform={`translate(${cx} ${semi?h*.72:cy})`}>
         <circle r={r} fill="none" stroke={DIM} strokeWidth={m*.16} pathLength={1} strokeDasharray={`${len} 1`} transform={`rotate(${semi?180:-90})`}/>
-        <circle r={r} fill="none" stroke={GOLD} strokeWidth={m*.16} pathLength={1} strokeDasharray={`${v*len} 1`} transform={`rotate(${semi?180:-90})`} style={{filter:`drop-shadow(0 0 8px ${C.gold}88)`}}/>
+        <circle r={r} fill="none" stroke={GOLD} strokeWidth={m*.16} pathLength={1} strokeDasharray={`${v*len} 1`} transform={`rotate(${semi?180:-90})`} style={{filter:`drop-shadow(0 0 8px ${T.a}88)`}}/>
         {semi&&<circle cx={Math.cos(Math.PI*(1+v))*r} cy={Math.sin(Math.PI*(1+v))*r} r={m*.07} fill={C.iceHi}/>}
-        {!semi&&<circle r={r*.55} fill="url(#mgGlow)" opacity={p}/>}</g>);}
+        {!semi&&<circle r={r*.55} fill={GLOW} opacity={p}/>}</g>);}
     case "bars":{const n=(opts.n as number)||4,bw=(w-(n-1)*m*.08)/n;
       return svg(Array.from({length:n},(_,i)=>{const hh=(.35+.6*((i*37%n)/(n-1||1)))*(h-6)*enter(t,at+i*.08,.7,EASE.back),last=i===n-1;return <rect key={i} x={i*(bw+m*.08)} y={h-hh} width={bw} height={hh} rx={bw*.22} fill={last?GOLD:DIM}/>;}));}
     case "area":{const dir=opts.dir||"up",ys=dir==="up"?[.8,.68,.72,.5,.52,.26,.14]:dir==="down"?[.18,.3,.26,.5,.48,.72,.84]:[.5,.28,.62,.36,.66,.3,.52];
@@ -68,71 +72,71 @@ export const VizArt:React.FC<{kind:Viz;t:number;at:number;w:number;h:number;opts
     case "stars":{const n=5,s=w/n,k=4.5*q;return svg(Array.from({length:n},(_,i)=>{const f=Math.max(0,Math.min(1,k-i));return <g key={i} transform={`translate(${i*s} ${cy-s/2}) scale(${s/24*.9})`}><path d={GLYPHS.star} fill={DIM}/><clipPath id={`st${i}${at}`}><rect width={24*f} height={24}/></clipPath><path d={GLYPHS.star} fill={GOLD} clipPath={`url(#st${i}${at})`}/></g>;}));}
     case "floors":{const n=7,fh=h/n,car=SMOOTH((t-at-.3)/1.8)*(n-1);
       return svg(<g>{Array.from({length:n},(_,i)=>{const lit=car>=i-.3;return <rect key={i} x={w*.18} y={h-(i+1)*fh+2} width={w*.5} height={fh-4} rx={3} fill={lit?"rgba(247,227,181,.55)":DIM}/>;})}
-        <rect x={w*.72} y={0} width={w*.18} height={h} rx={4} fill="rgba(156,196,240,.12)"/><rect x={w*.73} y={h-(car+1)*fh+3} width={w*.16} height={fh-6} rx={3} fill={GOLD} style={{filter:`drop-shadow(0 0 8px ${C.gold})`}}/></g>);}
+        <rect x={w*.72} y={0} width={w*.18} height={h} rx={4} fill="rgba(156,196,240,.12)"/><rect x={w*.73} y={h-(car+1)*fh+3} width={w*.16} height={fh-6} rx={3} fill={GOLD} style={{filter:`drop-shadow(0 0 8px ${T.a})`}}/></g>);}
     case "plan":{const rooms=[[0,0,.58,.55],[.6,0,.4,.38],[.6,.4,.4,.6],[0,.57,.58,.43]],k=q*rooms.length;
       return svg(rooms.map(([x,y,rw,rh],i)=><rect key={i} x={x*w+2} y={y*h+2} width={rw*w-4} height={rh*h-4} rx={6} fill={i===0?GOLD:DIM} opacity={Math.max(0,Math.min(1,k-i))} transform={`translate(0 ${(1-Math.max(0,Math.min(1,k-i)))*8})`}/>));}
-    case "compass":{const a=mix(-120,-35,q)+Math.sin(t*1.5)*3;return svg(<g transform={`translate(${cx} ${cy})`}><circle r={m*.44} fill={DIM}/><circle r={m*.3} fill="url(#mgGlow)"/>
+    case "compass":{const a=mix(-120,-35,q)+Math.sin(t*1.5)*3;return svg(<g transform={`translate(${cx} ${cy})`}><circle r={m*.44} fill={DIM}/><circle r={m*.3} fill={GLOW}/>
         <g transform={`rotate(${a})`}><path d={`M0 ${-m*.4} L${m*.09} 0 L0 ${m*.4} L${-m*.09} 0Z`} fill={DIM}/><path d={`M0 ${-m*.4} L${m*.09} 0 L${-m*.09} 0Z`} fill={GOLD}/></g><circle r={m*.05} fill={C.iceHi}/></g>);}
-    case "sun":{const a=Math.PI*(1-q*.75),r=m*.42;return svg(<g><path d={`M${cx-r} ${h*.82} A${r} ${r} 0 0 1 ${cx+r} ${h*.82}Z`} fill={DIM}/><circle cx={cx+Math.cos(a)*r} cy={h*.82-Math.sin(a)*r} r={m*.13} fill={GOLD} style={{filter:`drop-shadow(0 0 12px ${C.goldHi})`}}/><rect x={cx-r} y={h*.82} width={r*2} height={h*.1} rx={3} fill="rgba(255,240,210,.22)"/></g>);}
+    case "sun":{const a=Math.PI*(1-q*.75),r=m*.42;return svg(<g><path d={`M${cx-r} ${h*.82} A${r} ${r} 0 0 1 ${cx+r} ${h*.82}Z`} fill={DIM}/><circle cx={cx+Math.cos(a)*r} cy={h*.82-Math.sin(a)*r} r={m*.13} fill={GOLD} style={{filter:`drop-shadow(0 0 12px ${T.hi})`}}/><rect x={cx-r} y={h*.82} width={r*2} height={h*.1} rx={3} fill="rgba(255,240,210,.22)"/></g>);}
     case "distance":{const x=mix(m*.12,w-m*.12,SMOOTH(((t-at)%3.2)/2.4));return svg(<g><rect x={0} y={cy-m*.06} width={w} height={m*.12} rx={m*.06} fill={DIM}/><rect x={0} y={cy-m*.06} width={x} height={m*.12} rx={m*.06} fill={GOLD}/>
-        <circle cx={m*.12} cy={cy} r={m*.11} fill={C.goldHi}/><circle cx={w-m*.12} cy={cy} r={m*.11} fill={C.iceHi}/><circle cx={x} cy={cy} r={m*.08} fill="#fff" style={{filter:`drop-shadow(0 0 8px ${C.gold})`}}/></g>);}
+        <circle cx={m*.12} cy={cy} r={m*.11} fill={T.hi}/><circle cx={w-m*.12} cy={cy} r={m*.11} fill={C.iceHi}/><circle cx={x} cy={cy} r={m*.08} fill="#fff" style={{filter:`drop-shadow(0 0 8px ${T.a})`}}/></g>);}
     case "radius":{const pts=[[.2,.25],[.78,.3],[.7,.78],[.25,.72],[.5,.12]];return svg(<g>{[.46,.32].map((r,i)=><circle key={i} cx={cx} cy={cy} r={m*r*mix(.5,1,q)} fill={i?"rgba(232,194,122,.18)":"rgba(232,194,122,.08)"}/>)}
         {[0,1].map(k=>{const s=((t-at+k*1.2)%2.4)/2.4;return <circle key={"p"+k} cx={cx} cy={cy} r={m*.12+s*m*.36} fill="rgba(247,227,181,.12)" opacity={1-s}/>;})}
-        {pts.map(([x,y],i)=><circle key={i} cx={x*w} cy={y*h} r={m*.05*enter(t,at+.3+i*.1,.4,EASE.back)} fill={i%2?C.iceHi:C.goldHi}/>)}
+        {pts.map(([x,y],i)=><circle key={i} cx={x*w} cy={y*h} r={m*.05*enter(t,at+.3+i*.1,.4,EASE.back)} fill={i%2?C.iceHi:T.hi}/>)}
         <g transform={`translate(${cx-m*.16} ${cy-m*.22}) scale(${m*.32/24})`}><path d={GLYPHS[opts.pin?"pin":glyph]} fill={GOLD} fillRule="evenodd"/></g></g>);}
     case "split":{const a=mix(.2,.45,q),b=mix(.2,.85,enter(t,at+.4,1,EASE.move));return svg(<g><rect x={w*.08} y={h*(1-a)} width={w*.34} height={h*a} rx={8} fill={DIM}/><rect x={w*.58} y={h*(1-b)} width={w*.34} height={h*b} rx={8} fill={GOLD}/>
         <circle cx={cx} cy={h*.32} r={m*.12} fill="rgba(20,16,12,.85)"/><circle cx={cx} cy={h*.32} r={m*.06} fill={C.iceHi}/></g>);}
     case "checklist":{const bad=!!opts.bad;return svg(<g>{[0,1,2].map(i=>{const e=enter(t,at+.15+i*.22,.5,EASE.back),y=i*h/3+h/6;return <g key={i} opacity={e} transform={`translate(${(1-e)*-12} 0)`}>
-        <circle cx={m*.12} cy={y} r={m*.1} fill={bad&&i<2?C.wine:C.gold}/><rect x={m*.3} y={y-m*.045} width={(w-m*.3)*(.9-i*.18)} height={m*.09} rx={m*.045} fill={DIM}/></g>;})}</g>);}
+        <circle cx={m*.12} cy={y} r={m*.1} fill={bad&&i<2?C.wine:T.a}/><rect x={m*.3} y={y-m*.045} width={(w-m*.3)*(.9-i*.18)} height={m*.09} rx={m*.045} fill={DIM}/></g>;})}</g>);}
     case "steps":{const n=(opts.n as number)||5,gap=w/(n-1),pos=q*(n-1);return svg(<g><rect x={0} y={cy-m*.04} width={w} height={m*.08} rx={m*.04} fill={DIM}/><rect x={0} y={cy-m*.04} width={pos*gap} height={m*.08} rx={m*.04} fill={GOLD}/>
-        {Array.from({length:n},(_,i)=><circle key={i} cx={i*gap} cy={cy} r={m*(pos>=i-.05?.1:.07)} fill={pos>=i-.05?C.goldHi:"rgba(255,240,210,.3)"}/>)}</g>);}
+        {Array.from({length:n},(_,i)=><circle key={i} cx={i*gap} cy={cy} r={m*(pos>=i-.05?.1:.07)} fill={pos>=i-.05?T.hi:"rgba(255,240,210,.3)"}/>)}</g>);}
     case "stamp":{const s=interpolate(t,[at,at+.25,at+.45],[1.8,.92,1],{...CLAMP,easing:EASE.out}),o=enter(t,at,.2),ring=enter(t,at+.25,.7);
       return svg(<g transform={`translate(${cx} ${cy})`}><circle r={m*.46*ring} fill="rgba(217,120,140,.18)" opacity={1-ring*.6}/><g opacity={o} transform={`scale(${s})`}><circle r={m*.34} fill="rgba(217,120,140,.85)"/><g transform={`translate(${-m*.18} ${-m*.18}) scale(${m*.36/24})`}><path d={GLYPHS.doc} fill="#FBF6EC" fillRule="evenodd"/></g></g></g>);}
     case "meter":{const v=(opts.hot?.88:(ratio??.66))*q;return svg(<g><rect x={cx-m*.13} y={0} width={m*.26} height={h} rx={m*.13} fill={DIM}/><rect x={cx-m*.13} y={h*(1-v)} width={m*.26} height={h*v} rx={m*.13} fill={opts.hot?"url(#mgHot)":GOLD}/>
-        <defs><linearGradient id="mgHot" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stopColor={C.gold}/><stop offset="1" stopColor={C.wine}/></linearGradient></defs></g>);}
+        <defs><linearGradient id="mgHot" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stopColor={T.a}/><stop offset="1" stopColor={C.wine}/></linearGradient></defs></g>);}
     case "hourglass":{const s=loop,ww=m*.5;return svg(<g transform={`translate(${cx-ww/2} ${cy-m*.45})`}><path d={`M0 0H${ww}L${ww*.55} ${m*.45}L${ww} ${m*.9}H0L${ww*.45} ${m*.45}Z`} fill={DIM}/>
         <path d={`M${ww*(.5-.5*(1-s))} ${m*.45*s}H${ww*(.5+.5*(1-s))}L${ww*.5} ${m*.45}Z`} fill={GOLD}/><path d={`M${ww*(.5-.5*s)} ${m*.9-m*.4*s}H${ww*(.5+.5*s)}L${ww} ${m*.9}H0Z`} fill={GOLD}/></g>);}
     case "calendar":{const flip=Math.floor((t-at)*1.4)%12,f=((t-at)*1.4)%1;return svg(<g><rect x={w*.15} y={h*.1} width={w*.7} height={h*.8} rx={10} fill={DIM}/><rect x={w*.15} y={h*.1} width={w*.7} height={h*.22} rx={10} fill={GOLD}/>
-        {Array.from({length:12},(_,i)=><rect key={i} x={w*.2+(i%4)*w*.155} y={h*.38+Math.floor(i/4)*h*.17} width={w*.12} height={h*.12} rx={3} fill={i<flip||(i===flip&&f>.5)?C.goldHi:"rgba(255,240,210,.18)"}/>)}</g>);}
+        {Array.from({length:12},(_,i)=><rect key={i} x={w*.2+(i%4)*w*.155} y={h*.38+Math.floor(i/4)*h*.17} width={w*.12} height={h*.12} rx={3} fill={i<flip||(i===flip&&f>.5)?T.hi:"rgba(255,240,210,.18)"}/>)}</g>);}
     case "podium":{const hs=[.55,.85,.4];return svg(hs.map((v,i)=>{const e=enter(t,at+[.2,0,.35][i],.7,EASE.back);return <rect key={i} x={i*w/3+4} y={h*(1-v*e)} width={w/3-8} height={h*v*e} rx={6} fill={i===1?GOLD:DIM}/>;}));}
     case "key":{const a=interpolate(t,[at+.3,at+1.1],[-60,0],{...CLAMP,easing:EASE.back});return svg(<g transform={`translate(${cx} ${cy}) rotate(${a}) translate(${-m*.4} ${-m*.4}) scale(${m*.8/24})`}><path d={GLYPHS.key} fill={GOLD} fillRule="evenodd"/></g>);}
-    default:{return svg(<g transform={`translate(${cx} ${cy})`}>{[0,1,2].map(k=>{const s=((t-at+k*.8)%2.4)/2.4;return <circle key={k} r={m*.16+s*m*.3} fill="rgba(232,194,122,.14)" opacity={1-s}/>;})}<circle r={m*.24} fill="url(#mgGlow)"/><g transform={`translate(${-m*.18} ${-m*.18}) scale(${m*.36/24})`}><path d={GLYPHS[glyph]} fill={GOLD} fillRule="evenodd"/></g></g>);}
+    default:{return svg(<g transform={`translate(${cx} ${cy})`}>{[0,1,2].map(k=>{const s=((t-at+k*.8)%2.4)/2.4;return <circle key={k} r={m*.16+s*m*.3} fill={`rgba(${T.glow.join(",")},.14)`} opacity={1-s}/>;})}<circle r={m*.24} fill={GLOW}/><g transform={`translate(${-m*.18} ${-m*.18}) scale(${m*.36/24})`}><path d={GLYPHS[glyph]} fill={GOLD} fillRule="evenodd"/></g></g>);}
   }
 };
 // 信息块：深色暖玻璃底（无描边线），左上实心徽标，主体为信息图形；数值从原文读取。
-export const MgTile:React.FC<{def:MgDef;t:number;at:number;size:number;text?:string;style?:React.CSSProperties}>=({def,t,at,size,text,style})=>{
+export const MgTile:React.FC<{def:MgDef;t:number;at:number;size:number;text?:string;style?:React.CSSProperties}>=({def,t,at,size,text,style})=>{const T=useT(),GOLD=`url(#mgGold-${T.name})`,GLOW=`url(#mgGlow-${T.name})`;
   const p=enter(t,at,.6,EASE.back),o=enter(t,at,.3),n=text?numberOf(text):undefined;
   const minutes=text?.match(/(\d+)\s*分钟/),ratio=n?.ratio??(minutes?Math.min(1,Number(minutes[1])/60):undefined);
   const pad=size*.11,badge=size*.24;
   return <div data-mg={def.id} style={{position:"relative",width:size,height:size,borderRadius:size*.16,background:"radial-gradient(120% 90% at 30% 0%,rgba(110,92,66,.92),rgba(40,33,26,.94) 60%,rgba(22,19,15,.95))",boxShadow:"0 18px 36px -12px rgba(0,0,0,.7),0 0 30px rgba(232,194,122,.10),inset 0 1px 0 rgba(255,240,210,.16)",opacity:o,transform:`translate3d(0,${(1-p)*24}px,0) scale(${mix(.8,1,p)})`,flexShrink:0,...style}}>
-    <div style={{position:"absolute",left:pad*.8,top:pad*.8,width:badge,height:badge,borderRadius:badge/2,display:"grid",placeItems:"center",background:`linear-gradient(150deg,${C.goldHi},${C.gold} 60%,${C.goldDeep})`,boxShadow:"0 6px 14px rgba(0,0,0,.4)"}}><GlyphIcon name={def.glyph} size={badge*.6} color="#2A2117" style={{filter:"none"}}/></div>
+    <div style={{position:"absolute",left:pad*.8,top:pad*.8,width:badge,height:badge,borderRadius:badge/2,display:"grid",placeItems:"center",background:`linear-gradient(150deg,${T.hi},${T.a} 60%,${T.deep})`,boxShadow:"0 6px 14px rgba(0,0,0,.4)"}}><GlyphIcon name={def.glyph} size={badge*.6} color="#2A2117" style={{filter:"none"}}/></div>
     <div style={{position:"absolute",left:pad,right:pad,top:badge*.55+pad,bottom:pad*.8}}><VizArt kind={def.viz} t={t} at={at+.15} w={size-pad*2} h={size-badge*.55-pad*1.8} opts={def.opts} ratio={ratio} glyph={def.glyph}/></div>
   </div>;
 };
 // 对比天平（实心梁与托盘）：先偏向旧观点，后一项出现时平滑倒向新观点。
-export const Balance:React.FC<{t:number;aAt:number;bAt:number;w:number}>=({t,aAt,bAt,w})=>{
+export const Balance:React.FC<{t:number;aAt:number;bAt:number;w:number}>=({t,aAt,bAt,w})=>{const T=useT(),GOLD=`url(#mgGold-${T.name})`,GLOW=`url(#mgGlow-${T.name})`;
   const p=enter(t,aAt,.5),tilt=mix(-9,11,SMOOTH((t-bAt)/.7)),h=w*.62,cx=w/2,beam=w*.44,r=(tilt*Math.PI)/180;
   const ends=[-1,1].map(s=>[cx+s*beam*Math.cos(r),h*.3+s*beam*Math.sin(r)]);
   return <svg width={w} height={h} style={{overflow:"visible",opacity:p}}><Defs/>
     <path d={`M${cx-6} ${h*.3}h12l6 ${h*.62}h-24z`} fill="rgba(255,240,210,.35)"/>
     <line x1={ends[0][0]} y1={ends[0][1]} x2={ends[1][0]} y2={ends[1][1]} stroke={GOLD} strokeWidth={7} strokeLinecap="round"/>
-    <circle cx={cx} cy={h*.3} r={9} fill={C.goldHi}/>
-    {ends.map(([x,y],i)=><path key={i} d={`M${x-w*.14} ${y+h*.16} Q${x} ${y+h*.34} ${x+w*.14} ${y+h*.16} Z`} fill={i?GOLD:"rgba(255,255,255,.14)"} style={i?{filter:`drop-shadow(0 0 10px ${C.gold})`}:undefined}/>)}
+    <circle cx={cx} cy={h*.3} r={9} fill={T.hi}/>
+    {ends.map(([x,y],i)=><path key={i} d={`M${x-w*.14} ${y+h*.16} Q${x} ${y+h*.34} ${x+w*.14} ${y+h*.16} Z`} fill={i?GOLD:"rgba(255,255,255,.14)"} style={i?{filter:`drop-shadow(0 0 10px ${T.a})`}:undefined}/>)}
   </svg>;
 };
 // 步骤节点（实心）：节点对齐各子项，随子项出场点亮，金色进度条平滑推进。
-export const Steps:React.FC<{t:number;xs:number[];ats:number[];w:number}>=({t,xs,ats,w})=>{
+export const Steps:React.FC<{t:number;xs:number[];ats:number[];w:number}>=({t,xs,ats,w})=>{const T=useT(),GOLD=`url(#mgGold-${T.name})`,GLOW=`url(#mgGlow-${T.name})`;
   let pos=0;ats.forEach((a,i)=>{if(i>0)pos+=SMOOTH((t-a+.25)/.5);});
   const x0=xs[0],step=xs.length>1?xs[1]-xs[0]:0,o=enter(t,ats[0]-.1,.4);
   return <svg width={w} height={28} style={{overflow:"visible",opacity:o}}><Defs/>
     <rect x={x0} y={11} width={xs[xs.length-1]-x0} height={6} rx={3} fill={DIM}/>
-    <rect x={x0} y={11} width={pos*step} height={6} rx={3} fill={GOLD} style={{filter:`drop-shadow(0 0 6px ${C.gold})`}}/>
-    {xs.map((x,i)=>{const on=enter(t,ats[i],.4,EASE.back);return <circle key={i} cx={x} cy={14} r={mix(7,12,on)} fill={on>.5?C.goldHi:"rgba(255,240,210,.3)"}/>;})}
+    <rect x={x0} y={11} width={pos*step} height={6} rx={3} fill={GOLD} style={{filter:`drop-shadow(0 0 6px ${T.a})`}}/>
+    {xs.map((x,i)=>{const on=enter(t,ats[i],.4,EASE.back);return <circle key={i} cx={x} cy={14} r={mix(7,12,on)} fill={on>.5?T.hi:"rgba(255,240,210,.3)"}/>;})}
   </svg>;
 };
 // 勾叉：肯定项金色勾，否定项酒红叉（实心圆底）。
-export const Mark:React.FC<{t:number;at:number;ok:boolean;size:number}>=({t,at,ok,size})=>{
-  const p=enter(t,at,.55,EASE.move),ring=enter(t,at,.4,EASE.back),c=ok?C.gold:C.wine;
+export const Mark:React.FC<{t:number;at:number;ok:boolean;size:number}>=({t,at,ok,size})=>{const T=useT(),GOLD=`url(#mgGold-${T.name})`,GLOW=`url(#mgGlow-${T.name})`;
+  const p=enter(t,at,.55,EASE.move),ring=enter(t,at,.4,EASE.back),c=ok?T.a:C.wine;
   return <svg width={size} height={size} viewBox="0 0 48 48" style={{flexShrink:0,overflow:"visible"}}>
     <circle cx={24} cy={24} r={22*ring} fill={c}/>
     {ok?<path d="M14 25 L21 32 L35 17" fill="none" stroke="#2A2117" strokeWidth={5} strokeLinecap="round" strokeLinejoin="round" pathLength={1} strokeDasharray={1} strokeDashoffset={1-p}/>:<path d="M16 16 L32 32 M32 16 L16 32" fill="none" stroke="#FBF6EC" strokeWidth={5} strokeLinecap="round" pathLength={1} strokeDasharray={1} strokeDashoffset={1-p}/>}

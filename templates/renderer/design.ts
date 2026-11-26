@@ -1,4 +1,9 @@
+import type React from "react";
 import {Easing,interpolate} from "remotion";
+import {SMOOTH as SMOOTH_RULE,DUR as DUR_RULE,TONES,carouselIndexOf} from "./rules.mjs";
+import type {Tone,ToneName} from "./rules.mjs";
+export {TONES};
+export type {Tone,ToneName};
 // 口播包装统一设计系统：色板、字号、材质、缓动。所有组件只从这里取值，不写散值。
 export const C={
   ink:"#F6F2EA",inkDim:"rgba(240,232,218,.62)",gold:"#E8C27A",goldHi:"#F7E3B5",goldDeep:"#A97F3E",
@@ -23,14 +28,17 @@ export const UI_FONT='"PingFang SC","Noto Sans CJK SC","Noto Sans SC",sans-serif
 export const CLAMP={extrapolateLeft:"clamp",extrapolateRight:"clamp"} as const;
 // 统一缓动：入场快进慢停，强调轻微回弹，位移两端缓，退场先慢后快。
 // SMOOTH：转场统一缓动（easeInOutCubic），两端速度为0，中点最快，交接帧落在中点。
-export const SMOOTH=(x:number)=>{const t=Math.max(0,Math.min(1,x));return t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;};
+export const SMOOTH=SMOOTH_RULE;
 export const EASE={out:Easing.bezier(.16,1,.3,1),back:Easing.bezier(.3,1.38,.55,1),move:Easing.bezier(.65,0,.35,1),exit:Easing.bezier(.55,0,.8,.3)};
-export const DUR={enter:.56,stagger:.045,focus:.42,exit:.34,glint:.8,handoff:.5};
+export const DUR=DUR_RULE;
 export const enter=(t:number,at:number,d=DUR.enter,ease=EASE.out)=>interpolate(t,[at,at+d],[0,1],{...CLAMP,easing:ease});
 export const mix=(a:number,b:number,p:number)=>a+(b-a)*p;
 // 轮播焦点下标：随各张出场点用 SMOOTH 推进，两端速度为 0。
-export const carouselIndex=(ats:number[],t:number,dur=.7)=>{
-  let k=0;for(let i=1;i<ats.length;i++)k+=SMOOTH((t-(ats[i]-dur))/dur);
-  return Math.min(Math.max(0,k),Math.max(0,ats.length-1));
-};
+export const carouselIndex=(ats:number[],t:number,dur=DUR_RULE.carousel)=>carouselIndexOf(ats,t,dur);
 
+
+// 多色板：黑金为底，冰蓝/青绿/暖橙/淡紫按卡片语义轮换（规则见 rules.mjs sceneTone/slideTones）。
+export const toneOf=(name?:string):Tone=>TONES[name as ToneName]||TONES.gold;
+export const rgba=(c:readonly number[],a:number)=>`rgba(${c[0]},${c[1]},${c[2]},${a})`;
+// 卡片材质随色调：深色渐变玻璃（不平涂），色调只出现在柔光阴影与顶部高光。
+export const toneSurface=(t:Tone,strong=false):React.CSSProperties=>({background:`linear-gradient(158deg,${t.card[0]} 0%,${t.card[1]} 55%,${t.card[2]} 100%)`,boxShadow:`0 30px 60px -18px rgba(0,0,0,.7),0 10px 22px rgba(0,0,0,.35),0 0 ${strong?42:28}px ${rgba(t.glow,strong?.2:.12)},inset 0 1px 0 ${rgba(t.glow,.32)}`});

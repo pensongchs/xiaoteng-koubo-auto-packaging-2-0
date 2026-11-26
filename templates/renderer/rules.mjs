@@ -1,0 +1,353 @@
+// 口播包装规则（唯一来源，纯 JS）：画幅几何、卡片版式与字号比例、人物窗时间线、转场与内容时间窗、
+// 色板轮换、画面动作事件。渲染器（TS 引入）、包装台、规划阶段检查（scripts/episode-lib.mjs）与测试共用这一份，不再镜像常量。
+
+export const GAP=24, INNER_GAP=12;
+export const SMOOTH=x=>{const t=Math.max(0,Math.min(1,x));return t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;};
+export const DUR={enter:.56,stagger:.045,focus:.42,exit:.34,glint:.8,handoff:.5,carousel:.7,tunnel:.45};
+// 纵深转场与「穿越」退场的缩放幅度（只做 3.5%，保证动画包络不越出安全间距）。
+export const DEPTH=.035;
+const len=s=>[...String(s??'')].length;
+export const overlaps=(a,b,gap=0)=>!!a&&!!b&&a[0]<b[0]+b[2]+gap&&a[0]+a[2]+gap>b[0]&&a[1]<b[1]+b[3]+gap&&a[1]+a[3]+gap>b[1];
+export const unionBox=boxes=>{const x=Math.min(...boxes.map(b=>b[0])),y=Math.min(...boxes.map(b=>b[1]));return [x,y,Math.max(...boxes.map(b=>b[0]+b[2]))-x,Math.max(...boxes.map(b=>b[1]+b[3]))-y];};
+
+// ---------- 画幅几何 ----------
+const P_HERO=[64,540,820,740], L_HERO=[96,240,1360,620];
+export const GEOM={
+ '9:16':{aspect:'9:16',W:1080,H:1920,fontScale:1,typeScale:1,
+  heading:{x:64,y:330,w:530},dock:{circle:[656,238,220,220,110],rect:[630,205,230,286,28]},
+  platform:[[0,0,1080,180],[900,520,180,1080],[0,1550,1080,370]],faceBox:[300,380,480,560],safe:[64,190,836,1320],
+  subtitle:{x:180,y:1410,width:720,h:90,font:48,maxChars:13},overlayBox:[64,1050,820,280],hero:P_HERO,
+  carousel:{w:600,h:700,side:.56,rot:16,persp:1800},relay:[0,40],enterDy:36,compareDir:'col',minFont:28},
+ '16:9':{aspect:'16:9',W:1920,H:1080,fontScale:.9,typeScale:1.32,
+  heading:{x:96,y:116,w:900},dock:{circle:[1580,110,240,240,120],rect:[1556,92,280,350,28]},
+  platform:[[0,0,1920,60],[0,1010,1920,70]],faceBox:[640,90,640,640],safe:[96,60,1364,950],
+  subtitle:{x:360,y:930,width:1200,h:90,font:48,maxChars:22},overlayBox:[96,540,520,320],hero:L_HERO,
+  carousel:{w:520,h:540,side:.7,rot:16,persp:2000},relay:[80,0],enterDy:36,compareDir:'row',minFont:24},
+};
+export const geomFor=aspect=>GEOM[aspect==='16:9'?'16:9':'9:16'];
+
+// ---------- 轮播几何：透视投影后相邻两张卡在推移全程保持 ≥24px ----------
+export function carouselPose(c,pos,step){
+  const a=Math.abs(pos),sg=Math.sign(pos)||1,a1=Math.min(a,1);
+  return {dx:sg*(step*a1+Math.max(0,a-1)*step*.5),sc:1-(1-c.side)*a1,rot:sg*c.rot*a1,
+    opacity:a<=1?1:Math.max(0,1-(a-1)/.9),bright:1-.2*a1,blur:a1*2,z:Math.round(20-a*10)};
+}
+// CSS：translateX(dx) rotateY(rot) scale(sc)，透视原点在轮播区中心。返回投影后的左右边与半高。
+export function carouselExtent(c,pos,step){
+  const p=carouselPose(c,pos,step),th=p.rot*Math.PI/180,half=c.w*p.sc/2,hh=c.h*p.sc/2;
+  const pts=[-half,half].map(x=>{const X=p.dx+x*Math.cos(th),Z=-x*Math.sin(th),f=c.persp/(c.persp-Z);return {x:X*f,h:hh*f};});
+  return {x0:Math.min(pts[0].x,pts[1].x),x1:Math.max(pts[0].x,pts[1].x),hh:Math.max(pts[0].h,pts[1].h)};
+}
+export function carouselMinGap(c,step){
+  let min=Infinity;for(let u=0;u<=1.0001;u+=.02){const A=carouselExtent(c,-u,step),B=carouselExtent(c,1-u,step);min=Math.min(min,B.x0-A.x1);}
+  return min;
+}
+for(const g of Object.values(GEOM)){let s=Math.ceil(g.carousel.w*.6);while(carouselMinGap(g.carousel,s)<GAP)s+=2;g.carousel.step=s;}
+
+// ---------- 字号比例（按卡片尺寸） ----------
+// 标题字高≈卡高 8–12%，大数字/主关键词≈18–25%，标签≈4–6%；不低于画幅最小字号；内边距 ≥ 卡宽/卡高 6%（且 ≥24px）。
+export const TYPE={title:[.08,.12],big:[.18,.25],label:[.04,.06]};
+export const padOf=n=>Math.max(GAP,Math.ceil(n*.06));
+export const glyphW=ch=>/[0-9]/.test(ch)?.58:/[.%:,/]/.test(ch)?.42:/[A-Za-z]/.test(ch)?.62:/\s/.test(ch)?.3:1;
+export const textWidth=(text,size)=>[...String(text??'')].reduce((s,c)=>s+glyphW(c),0)*size*1.02;
+export function fitType(role,text,refH,availW,minFont,pick=.5){
+  const [lo,hi]=TYPE[role],lowest=Math.max(minFont,Math.ceil(lo*refH)),want=Math.max(lowest,Math.min(Math.floor(hi*refH),Math.round((lo+(hi-lo)*pick)*refH)));
+  const w=textWidth(text,want);let size=w>availW?Math.floor(want*availW/w):want;
+  const ok=size>=lowest;size=Math.max(size,Math.min(lowest,want));
+  return {role,size,ok,ratio:size/refH,lo,hi,width:Math.ceil(textWidth(text,size)),avail:Math.floor(availW),refH,minFont};
+}
+export const titleSize=(g,title)=>Math.round((len(title)<=6?80:68)*g.fontScale);
+export const accentSize=g=>Math.round(52*g.fontScale);
+export function headingBox(g,scene){
+  if(!scene.title&&!scene.accent)return null;
+  let h=4;if(scene.title)h+=titleSize(g,scene.title)*1.12;if(scene.accent)h+=accentSize(g)*1.2+12;
+  return [g.heading.x,g.heading.y,g.heading.w,Math.ceil(h)];
+}
+
+// ---------- 卡片版式：每块文字/图形/标签的位置都由这里算出，渲染与检查共用 ----------
+const textPart=(id,f,x,y,lineH=1.15)=>({id,kind:'text',role:f.role,size:f.size,ok:f.ok,fit:f,box:[Math.round(x),Math.round(y),f.width,Math.round(f.size*lineH)]});
+function dataLayout(g,items){
+  const [,,W,H]=g.hero,land=g.aspect==='16:9',pad=padOf(W),padY=padOf(H);
+  const photo=land?[Math.round(W*.5),padY,Math.round(W*.5)-padY,H-2*padY]:[pad,padY,W-2*pad,Math.round(H*.42)];
+  const ay=land?padY:photo[1]+photo[3]+GAP,area=land?[pad,padY,Math.round(W*.5)-pad-GAP,H-2*padY]:[pad,ay,W-2*pad,H-padY-ay];
+  const vs=Math.round(Math.min(area[3]*.42,area[2]*.3)),viz=[area[0]+area[2]-vs,area[1],vs,vs];
+  const parts=[{id:'photo',kind:'photo',box:photo},{id:'viz',kind:'viz',box:viz}];
+  const besideViz=(y,h)=>y<viz[1]+viz[3]+INNER_GAP&&y+h>viz[1];
+  const main=items.at(-1);
+  if(main){
+    let f=fitType('big',main.text,H,area[2],g.minFont,.6),mh=Math.round(f.size*1.15);
+    if(besideViz(area[1]+area[3]-mh,mh)){f=fitType('big',main.text,H,area[2]-vs-GAP,g.minFont,.6);mh=Math.round(f.size*1.15);}
+    parts.push(textPart('item'+(items.length-1),f,area[0],area[1]+area[3]-mh));
+  }
+  let cy=area[1];
+  items.slice(0,-1).forEach((it,i)=>{
+    let f=fitType('title',it.text,H,area[2],g.minFont,.5);const h=Math.round(f.size*1.15);
+    if(besideViz(cy,h))f=fitType('title',it.text,H,area[2]-vs-GAP,g.minFont,.5);
+    parts.push(textPart('item'+i,f,area[0],cy));cy+=h+INNER_GAP;
+  });
+  return {mode:'data',box:g.hero,refH:H,pad,padY,parts};
+}
+function compareLayout(g,a,b,marks){
+  const [,,W,H]=g.hero,pad=padOf(W),padY=padOf(H),row=g.compareDir==='row',iw=W-2*pad,ih=H-2*padY;
+  const fw=row?Math.floor((iw-GAP)/2):iw,fh=row?ih:Math.floor((ih-GAP)/2);
+  const faces=[[pad,padY,fw,fh],[row?pad+fw+GAP:pad,row?padY:padY+fh+GAP,fw,fh]],parts=[];
+  [[a,'title',.25,'以前'],[b,'big',0,'现在']].forEach(([it,role,pick,label],i)=>{
+    if(!it)return;const [fx,fy]=faces[i],fp=padOf(fw),fpy=padOf(fh);
+    parts.push({id:'face'+i,kind:'face',box:faces[i]});
+    const lf=fitType('label',it.label||label,H,fw/2,g.minFont,.3),chip=[fx+fp,fy+fpy,Math.ceil(lf.width+lf.size*1.4),Math.round(lf.size*1.7)];
+    parts.push({id:'chip'+i,kind:'chip',role:'label',size:lf.size,ok:lf.ok,fit:lf,text:it.label||label,box:chip});
+    if(marks){const ms=Math.round(lf.size*1.9);parts.push({id:'mark'+i,kind:'mark',box:[fx+fw-fp-ms,fy+fpy,ms,ms]});}
+    const f=fitType(role,it.text,H,fw-2*fp,g.minFont,pick),th=Math.round(f.size*1.15);
+    parts.push(textPart('item'+i,f,fx+fp,fy+fh-fpy-th));
+  });
+  return {mode:'compare',box:g.hero,refH:H,pad,padY,faces,parts};
+}
+function mediaLayout(g,text,box=g.hero){
+  const [,,W,H]=box,pad=padOf(W),padY=padOf(H),parts=[{id:'photo',kind:'bg',box:[0,0,W,H]}];
+  let top=H-padY;
+  if(text){const f=fitType('big',text,H,W-2*pad,g.minFont,.4),th=Math.round(f.size*1.15);top=H-padY-th;parts.push(textPart('text',f,pad,top));}
+  const vs=Math.round(Math.min(H*.26,W*.24));parts.push({id:'viz',kind:'viz',box:[W-pad-vs,top-GAP-vs,vs,vs]});
+  return {mode:'media',box,refH:H,pad,padY,parts};
+}
+export function slideLayout(g,w,h,text){
+  const pad=padOf(w),padY=padOf(h),parts=[{id:'photo',kind:'bg',box:[0,0,w,h]}];
+  const lf=fitType('label','8',h,w,g.minFont,.5),bs=Math.round(lf.size*1.6);
+  parts.push({id:'badge',kind:'badge',size:lf.size,box:[pad,padY,bs,bs]});
+  let top=h-padY;
+  if(text){const f=fitType('title',text,h,w-2*pad,g.minFont,.5),th=Math.round(f.size*1.15);top=h-padY-th;parts.push(textPart('text',f,pad,top));}
+  const vs=Math.round(h*.2);parts.push({id:'viz',kind:'viz',box:[w-pad-vs,top-GAP-vs,vs,vs]});
+  return {w,h,pad,padY,refH:h,parts};
+}
+export const tunnelCard=g=>{const [,,W,H]=g.hero;return [Math.round(W*.05),Math.round(H*.05),Math.round(W*.9),Math.round(H*.9)];};
+export const quoteBox=(g,overlay)=>overlay?g.overlayBox:[g.hero[0],g.hero[1]+Math.round(g.hero[3]*.3),g.hero[2],Math.round(g.hero[3]*.4)];
+function quoteLayout(g,box,items,marks){
+  const [,,W,H]=box,pad=padOf(W),padY=padOf(H),parts=[];
+  let fits=items.map(it=>fitType('big',it.text,H,W-2*pad,g.minFont,.45));
+  const ms=f=>marks?Math.round(f.size*.85):0,itemW=f=>(marks?ms(f)+16:0)+f.width;
+  const total=fits.reduce((s,f)=>s+itemW(f),0)+GAP*1.5*Math.max(0,fits.length-1);
+  if(total<=W-2*pad){
+    let x=pad+(W-2*pad-total)/2;
+    fits.forEach((f,i)=>{const h=Math.round(f.size*1.15),y=(H-h)/2;
+      if(marks)parts.push({id:'mark'+i,kind:'mark',box:[Math.round(x),Math.round(y+(h-ms(f))/2),ms(f),ms(f)]});
+      parts.push(textPart('item'+i,f,x+(marks?ms(f)+16:0),y));x+=itemW(f)+GAP*1.5;});
+    return {mode:'quote',dir:'row',box,refH:H,pad,padY,parts};
+  }
+  fits=items.map(it=>fitType('big',it.text,H,W-2*pad-(marks?Math.round(.85*.2*H)+16:0),g.minFont,.2));
+  const rowsH=fits.reduce((s,f)=>s+Math.round(f.size*1.15),0)+INNER_GAP*(fits.length-1);let y=(H-rowsH)/2;
+  fits.forEach((f,i)=>{const h=Math.round(f.size*1.15);
+    if(marks)parts.push({id:'mark'+i,kind:'mark',box:[pad,Math.round(y+(h-ms(f))/2),ms(f),ms(f)]});
+    parts.push(textPart('item'+i,f,pad+(marks?ms(f)+16:0),y));y+=h+INNER_GAP;});
+  return {mode:'quote',dir:'col',box,refH:H,pad,padY,parts,overflowY:rowsH>H-2*padY};
+}
+
+// ---------- 色板：黑金为底，冰蓝/青绿/暖橙/淡紫按卡片语义轮换 ----------
+export const TONES={
+ gold:{name:'gold',zh:'黑金',a:'#E8C27A',hi:'#F7E3B5',deep:'#A97F3E',glow:[232,194,122],text:'linear-gradient(180deg,#FFF7E3 0%,#F4DDAA 42%,#DDB672 74%,#A98048 100%)',card:['rgba(78,66,46,.94)','rgba(38,33,25,.96)','rgba(20,18,14,.97)']},
+ ice:{name:'ice',zh:'冰蓝',a:'#8FC0F2',hi:'#E2EEFF',deep:'#3F6FA6',glow:[120,172,236],text:'linear-gradient(180deg,#FFFFFF 0%,#DCEAFF 40%,#9CC4F0 75%,#5F8FC6 100%)',card:['rgba(40,58,84,.94)','rgba(24,34,50,.96)','rgba(13,18,27,.97)']},
+ teal:{name:'teal',zh:'青绿',a:'#6FD1BE',hi:'#D6F6EF',deep:'#2F8A7C',glow:[96,200,180],text:'linear-gradient(180deg,#F4FFFC 0%,#C9F1E8 42%,#7FD6C4 76%,#3E9C8C 100%)',card:['rgba(34,64,60,.94)','rgba(22,40,38,.96)','rgba(12,22,21,.97)']},
+ ember:{name:'ember',zh:'暖橙',a:'#F0A46C',hi:'#FFE2CC',deep:'#B5612F',glow:[240,152,96],text:'linear-gradient(180deg,#FFF6EE 0%,#FFD9BC 40%,#F2A874 74%,#B8683A 100%)',card:['rgba(84,52,34,.94)','rgba(44,28,20,.96)','rgba(22,15,11,.97)']},
+ violet:{name:'violet',zh:'淡紫',a:'#B7A4F2',hi:'#EEE8FF',deep:'#6C58B8',glow:[170,150,236],text:'linear-gradient(180deg,#FFFFFF 0%,#E6DEFF 40%,#B9A6F0 75%,#7A66C2 100%)',card:['rgba(54,46,84,.94)','rgba(32,28,52,.96)','rgba(17,15,28,.97)']},
+};
+const TONE_WORDS=[['ember',/首付|房价|月供|税|贷款|总价|预算|后悔|出手|成交|涨跌|赌|价格|多少钱/],['ice',/通勤|地铁|交通|分钟|公里|学区|学校|利率|数据|%|涨幅|地段|区位/],['teal',/物业|绿化|绿地|配套|公园|小区|电梯|楼道|环境|实地|楼宇|花园|社区/],['violet',/户型|面积|楼层|朝向|采光|装修|居住|客厅|卧室|格局|住的/]];
+const ROTATE=['ice','teal','violet','gold','ember'];
+export const toneOfText=(...texts)=>{const s=texts.filter(Boolean).join(' ');for(const [k,re] of TONE_WORDS)if(re.test(s))return k;return undefined;};
+export const isTone=t=>!!TONES[t];
+// 卡片/镜头色调：scene.tone 可手动指定；金句与真人包装=黑金，对照=冰蓝(以前)+黑金(现在)，数据卡默认冰蓝，实景重点默认青绿；
+// 轮播内相邻两张不同色，同色时按 冰蓝→青绿→淡紫→黑金→暖橙 轮换。
+export function slideTones(scene,slides,base){
+  const out=[];let prev;
+  for(const s of slides){let t=toneOfText(s.text,s.sourceText)||base;if(t===prev){let k=ROTATE.indexOf(t);do{k=(k+1)%ROTATE.length;}while(ROTATE[k]===prev);t=ROTATE[k];}out.push(t);prev=t;}
+  return out;
+}
+export function sceneTone(scene){
+  if(isTone(scene.tone))return scene.tone;
+  const texts=[...(scene.items||[]).map(i=>i.text),scene.title,...(scene.items||[]).map(i=>i.sourceText),scene.sourceText];
+  if(scene.overlay||scene.kind==='sticker')return 'gold';
+  if(scene.kind==='compare')return 'duo';
+  if(scene.kind==='type')return toneOfText(...texts)||'ice';
+  if(scene.kind==='focus')return toneOfText(...texts)||'teal';
+  return toneOfText(...texts)||(scene.kind==='band'?'teal':'ice');
+}
+
+// ---------- 人物窗时间线 ----------
+export const fullWindow=(W=1080,H=1920)=>({kind:'full',box:[0,0,W,H,0],opacity:1});
+export function samplePresenter(changes,t,canvas=[1080,1920]){
+  let state=fullWindow(...canvas),active;
+  for(const change of changes){
+    if(t<change.start)break;
+    if(t>=change.end){state=change.to;continue;}
+    const p=SMOOTH((t-change.start)/(change.end-change.start));
+    state={kind:change.to.kind,box:change.from.box.map((v,i)=>v+(change.to.box[i]-v)*p),opacity:change.from.opacity+(change.to.opacity-change.from.opacity)*p};
+    active=change;
+  }
+  return {...state,active};
+}
+// 始终从当前实际矩形开始，只改变一个持续播放的视频层。统一 SMOOTH 缓动，位置/尺寸/圆角连续插值。
+// 全屏→小窗：句尾前 0.3s 起缩、分界后 0.6s 停稳（话音落下时让位）；小窗→全屏：分界起 0.9s 放大（单帧边缘位移<画面长边10%）；
+// 小窗→隐藏：分界前 0.45s 淡出、分界时消失；隐藏→小窗：分界起 0.45s 原位淡入（15fps 下也不跳帧）；片头直接开场，片尾不再起新缩放。
+export function buildPresenterTimeline(requests,canvas=[1080,1920]){
+  const changes=[];let previous=fullWindow(...canvas);
+  for(const request of requests){
+    const next=request.target;
+    if(next.kind===previous.kind&&next.box.every((v,i)=>Math.abs(v-previous.box[i])<.5))continue;
+    const toDock=next.kind==='circle'||next.kind==='rect',fromDock=previous.kind==='circle'||previous.kind==='rect';
+    const morph=(previous.kind==='full'&&toDock)||(fromDock&&next.kind==='full');
+    let start,end;
+    if(previous.kind==='full'&&toDock){start=request.at-.3;end=request.at+.6;}
+    else if(next.kind==='full'){start=request.at;end=request.at+(fromDock?.9:.45);}
+    else if(next.kind==='hidden'){start=request.at-.45;end=request.at;}
+    else if(previous.kind==='hidden'){start=request.at;end=request.at+.45;}
+    else {start=request.at-.1;end=request.at+.5;}
+    if(request.at<=1e-3&&!changes.length){start=end=-1e-3;}// 片头第一镜直接以目标状态开场，不做无来源的缩放
+    const last=changes.at(-1);if(last&&start<last.end){const d=last.end-start;start+=d;end+=d;}
+    let from=samplePresenter(changes,start,canvas),to={...next,box:[...next.box]};
+    if(next.kind==='hidden')to={...to,box:[...from.box]};
+    if(from.opacity<.001)from={...from,box:[...to.box]};
+    changes.push({at:request.at,start,end,from,to,morph});previous=to;
+  }
+  return changes;
+}
+export const windowClass=k=>k==='full'?'full':k==='hidden'?'hidden':'small';
+
+// ---------- 镜头模式、包络与时间窗 ----------
+export const MAX_SLIDES=5;
+function rawSlides(scene){
+  const out=[],seen=new Set();
+  const add=s=>{const k=s.video||s.image;if(!k||seen.has(k))return;seen.add(k);out.push(s);};
+  (scene.items||[]).forEach((it,j)=>{if(it.image||it.video)add({...it,itemIndex:j});});
+  (scene.slides||[]).forEach(s=>{if(s.image||s.video)add({...s});});
+  return out;
+}
+export function sceneMode(scene){
+  if(scene.overlay||scene.kind==='sticker')return 'quote';
+  if(scene.kind==='type')return 'data';
+  if(scene.kind==='compare')return 'compare';
+  if(scene.kind==='cards')return rawSlides(scene).length>=2?'carousel':'media';
+  if(scene.kind==='band')return rawSlides(scene).length>=2?'tunnel':'media';
+  return 'media';
+}
+const move=(box,p)=>p?[box[0]*p.scale+p.x,box[1]*p.scale+p.y,box[2]*p.scale,box[3]*p.scale]:box;
+// 卡片动画包络：入场下移 enterDy、接力推移 relay、纵深/穿越缩放 DEPTH；轮播与隧道裁在主体框内。
+export function sceneEnvelope(g,scene){
+  const mode=sceneMode(scene),boxes=[];
+  const head=scene.overlay?null:headingBox(g,scene);if(head)boxes.push({name:'标题',box:move(head,scene.placement),static:move(head,scene.placement)});
+  const [x,y,w,h]=mode==='quote'?quoteBox(g,scene.overlay):g.hero;
+  const ex=Math.max(scene.overlay?0:g.relay[0],w*DEPTH/2),top=Math.max(scene.overlay?0:g.relay[1],h*DEPTH/2),bottom=Math.max(scene.overlay?0:g.relay[1],g.enterDy,h*DEPTH/2);
+  boxes.push({name:mode==='quote'?'金句卡':'大卡片',box:move([x-ex,y-top,w+2*ex,h+top+bottom],scene.placement),static:move([x,y,w,h],scene.placement)});
+  return boxes;
+}
+export function presenterState(g,scene){
+  if(!scene||scene.overlay)return {kind:'full',box:[0,0,g.W,g.H,0],opacity:1};
+  if(scene.pip==='hidden')return {kind:'hidden',box:[0,0,g.W,g.H,0],opacity:0,reason:'方案设为隐藏'};
+  const d=g.dock[scene.pip]||g.dock.circle,box=[scene.presenter?.x??d[0],scene.presenter?.y??d[1],d[2],d[3],d[4]];
+  const env=sceneEnvelope(g,scene);
+  if(env.some(e=>overlaps(e.box,box,GAP)))return {kind:'hidden',box:[0,0,g.W,g.H,0],opacity:0,reason:'图文动画包络与人物窗不足24px'};
+  if(g.platform.some(z=>overlaps(z,box)))return {kind:'hidden',box:[0,0,g.W,g.H,0],opacity:0,reason:'人物窗进入平台占用区'};
+  return {kind:scene.pip,box,opacity:1};
+}
+export function planTiming(plan){
+  const g=geomFor(plan.meta?.aspect),scenes=plan.scenes||[],fps=plan.meta?.fps||30,canvas=[g.W,g.H];
+  const states=scenes.map(s=>presenterState(g,s));
+  const at=t=>scenes.findIndex(s=>t+.0001>=s.from&&t+.0001<s.to);
+  const boundaries=[...new Set(scenes.flatMap(s=>[s.from,s.to]))].sort((a,b)=>a-b);
+  const dur=plan.meta?.duration||Math.max(0,...scenes.map(s=>s.to));
+  const requests=boundaries.filter(t=>t<dur-.05).map(t=>{const i=at(t);return {at:t,target:i<0?fullWindow(...canvas):states[i]};});
+  const changes=buildPresenterTimeline(requests,canvas);
+  const changeAt=t=>changes.find(c=>Math.abs(c.at-t)<.001);
+  const env=scenes.map(s=>sceneEnvelope(g,s));
+  const presBox=t=>{const s=samplePresenter(changes,t,canvas);return s.opacity>.02?s.box:null;};
+  const hits=(t,i)=>{const b=presBox(t);return !!b&&env[i].some(e=>overlaps(e.box,b,GAP));};
+  // 接力：相邻、都不是真人包装、分界处人物窗不缩放。推移/纵深相邻交替；顺序交接（旧的先走完，新的再进），两张卡不同时出现。
+  const relay=new Map();let last='depth';
+  for(let i=1;i<scenes.length;i++){const a=scenes[i-1],b=scenes[i],c=changeAt(b.from);
+    if(Math.abs(a.to-b.from)<.05&&!a.overlay&&!b.overlay&&!(c&&c.morph)){last=last==='push'?'depth':'push';relay.set(i,{style:last,at:b.from});}}
+  const HALF=DUR.handoff/2,step=1/fps,out=[];
+  scenes.forEach((s,i)=>{
+    const rin=relay.get(i),rout=relay.get(i+1);
+    let start=s.from,end=s.to;
+    // 人物窗缩小让位：内容等人物窗让出包络+24px 后才进场（被让出的空间正好接住内容）。
+    if(!s.overlay){const c=changeAt(s.from);if(c){let t=Math.max(s.from-.6,c.start);while(t<c.end+.5&&hits(t,i))t+=step;start=Math.max(start-(rin?0:.6),Math.min(t,s.to-.5));if(!rin)start=Math.max(start,t);}}
+    if(!s.overlay&&!rin){let t=start;while(t<s.to-.5&&hits(t,i))t+=step;start=t;}
+    // 人物窗放大：内容在人物窗碰到包络之前退场完毕。
+    if(!s.overlay&&!rout){const c=changeAt(s.to);if(c){let t=c.start;while(t<c.end&&!hits(t,i))t+=step;end=Math.min(s.to+.3,t-step);}}
+    // 真人全屏包装（金句卡）：人物窗放大停稳后再进场，缩小开始前先退场，不和缩放动作抢画面。
+    if(s.overlay){const c=changeAt(s.from);if(c&&c.morph)start=Math.max(start,Math.min(c.end-.15,s.to-1));const d=changeAt(s.to);if(d&&d.morph)end=Math.max(start+.8,Math.min(end,d.start));}
+    if(i>0&&out[i-1].end>start&&!rin&&env[i].some(e=>env[i-1].some(f=>overlaps(e.box,f.box,GAP))))start=out[i-1].end;
+    const mode=sceneMode(s),lead=mode==='quote'?.45:.12;
+    const items=(s.items||[]).map((it,j)=>Math.min(Math.max(it.at,start+lead+j*.12),Math.max(start,end-.4)));
+    let slides=[];
+    if(mode==='carousel'||mode==='tunnel'){
+      slides=rawSlides(s).map(sl=>({...sl,at:sl.itemIndex!==undefined?items[sl.itemIndex]:Math.max(start,sl.at??start+.25)})).sort((a,b)=>a.at-b.at).slice(0,MAX_SLIDES);
+      if(slides[0])slides[0].at=Math.max(slides[0].at,start);
+    }
+    const base=sceneTone(s);
+    const tones=slides.length?slideTones(s,slides,base==='duo'?'ice':base):[];
+    out.push({i,scene:s,mode,marks:marksOf(s),state:states[i],relayIn:rin,relayOut:rout,start,end,items,slides,tone:base,slideTones:tones,env:env[i]});
+  });
+  return {g,changes,scenes:out,canvas,fps,HALF};
+}
+// 当前时刻的场景色调（背景光影随色调冷暖平滑过渡）
+export function toneWeights(timing,t){
+  const w={};const add=(k,v)=>{if(k==='duo'){add('ice',v/2);add('gold',v/2);return;}w[k]=(w[k]||0)+v;};
+  let total=0;
+  for(const s of timing.scenes){
+    const a=SMOOTH((t-(s.scene.from-.6))/1.2),b=1-SMOOTH((t-(s.scene.to-.6))/1.2),v=Math.max(0,Math.min(a,b));
+    if(v<=0)continue;total+=v;
+    if(s.slideTones.length){const k=carouselIndexOf(s.slides.map(x=>x.at),t,s.mode==='tunnel'?DUR.tunnel:DUR.carousel),lo=Math.floor(k),f=k-lo;add(s.slideTones[lo],v*(1-f));if(f>0&&s.slideTones[lo+1])add(s.slideTones[lo+1],v*f);}
+    else add(s.tone,v);
+  }
+  if(total<1)add('gold',1-total);
+  return w;
+}
+export function toneGlowAt(timing,t){
+  const w=toneWeights(timing,t);let r=0,gg=0,b=0,s=0;
+  for(const [k,v] of Object.entries(w)){const c=TONES[k].glow;r+=c[0]*v;gg+=c[1]*v;b+=c[2]*v;s+=v;}
+  return [Math.round(r/s),Math.round(gg/s),Math.round(b/s)];
+}
+export const carouselIndexOf=(ats,t,dur=DUR.carousel)=>{
+  let k=0;for(let i=1;i<ats.length;i++)k+=SMOOTH((t-(ats[i]-dur))/dur);
+  return Math.min(Math.max(0,k),Math.max(0,ats.length-1));
+};
+// 色彩多样性：按时长统计各色调占比（轮播按张均分，对照卡两色各半）。
+export function toneShares(timing){
+  const w={};let total=0;const add=(k,v)=>{if(k==='duo'){add('ice',v/2);add('gold',v/2);return;}w[k]=(w[k]||0)+v;total+=v;};
+  for(const s of timing.scenes){const d=s.scene.to-s.scene.from;if(s.slideTones.length)s.slideTones.forEach(k=>add(k,d/s.slideTones.length));else add(s.tone,d);}
+  return Object.fromEntries(Object.entries(w).map(([k,v])=>[k,v/Math.max(total,1e-6)]).sort((a,b)=>b[1]-a[1]));
+}
+
+// ---------- 版式汇总（每镜） ----------
+export function sceneLayout(g,s,timing){
+  const scene=s.scene;
+  if(s.mode==='quote')return quoteLayout(g,quoteBox(g,scene.overlay),scene.items||[],!!s.marks);
+  if(s.mode==='data')return dataLayout(g,scene.items||[]);
+  if(s.mode==='compare')return compareLayout(g,scene.items?.[0],scene.items?.[1],true);
+  if(s.mode==='carousel'){const c=g.carousel;return {mode:'carousel',box:g.hero,card:[c.w,c.h],slides:s.slides.map(sl=>slideLayout(g,c.w,c.h,sl.text))};}
+  if(s.mode==='tunnel'){const [,,w,h]=tunnelCard(g);return {mode:'tunnel',box:g.hero,card:[w,h],slides:s.slides.map(sl=>slideLayout(g,w,h,sl.text))};}
+  const texts=(scene.items||[]).map(i=>i.text);
+  const longest=texts.slice().sort((a,b)=>textWidth(b,1)-textWidth(a,1))[0];
+  return mediaLayout(g,longest);
+}
+
+// ---------- 画面动作事件（音效对位用） ----------
+export const negative=t=>!!t&&/不是|并非|别|不要|不能|没有/.test(t);
+// 对错标记：金句贴纸按原文是否否定打勾/打叉；对照卡「以前」打叉、「现在」打勾。
+export const marksOf=scene=>scene.kind==='sticker'?(scene.items||[]).map(it=>!negative(it.text||it.sourceText)):scene.kind==='compare'?(scene.items||[]).map((_,i)=>i===1):undefined;
+export function motionEvents(timing){
+  const ev=[],push=(t,type,label)=>ev.push({t:+t.toFixed(3),type,label});
+  for(const c of timing.changes)if(c.morph)push((c.start+c.end)/2,c.to.kind==='full'?'zoomIn':'zoomOut',c.to.kind==='full'?'人物放大':'人物缩小');
+  for(const s of timing.scenes){
+    const sc=s.scene,L=`镜头${s.i+1}`;
+    if(s.relayIn)push(s.relayIn.at,s.relayIn.style==='push'?'relayPush':'relayDepth',`${L}接力${s.relayIn.style==='push'?'推移':'纵深'}`);
+    else push(s.start+.2,sc.overlay||s.mode==='quote'?'quoteIn':'cardIn',`${L}${s.mode==='quote'?'金句卡':'大卡'}入场`);
+    if(!s.relayOut)push(s.end-DUR.exit/2,'cardOut',`${L}退场`);
+    if(s.mode==='carousel'||s.mode==='tunnel')s.slides.slice(1).forEach((sl,k)=>push(sl.at-(s.mode==='tunnel'?DUR.tunnel:DUR.carousel)/2,s.mode==='tunnel'?'tunnelPush':'slide',`${L}第${k+2}张`));
+    (sc.items||[]).forEach((it,j)=>{
+      const t=s.items[j];
+      if(/\d/.test(it.text))push(t+1.1,'countEnd',`${L}「${it.text}」计数落定`);
+      if(s.mode==='compare'&&j===1){push(t+.3,'strike',`${L}旧观点划掉`);push(t+.65,'check',`${L}新观点打勾`);}
+      const m=s.marks;if(s.mode==='quote'&&m&&m[j]!==undefined)push(t+.25,m[j]?'check':'strike',`${L}「${it.text}」${m[j]?'打勾':'打叉'}`);
+      if(s.mode==='data'||s.mode==='media')push(t+.05,'item',`${L}「${it.text}」出现`);
+    });
+  }
+  return ev.sort((a,b)=>a.t-b.t);
+}

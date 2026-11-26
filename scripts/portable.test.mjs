@@ -76,11 +76,9 @@ test('两种画幅：检查用常量与渲染排版一致，图文占用框都�
     assert.ok(x>=0&&y>=0&&x+w<=L.W&&y+h<=L.H,`${aspect} ${kind} 越界`);
     assert.ok(y+h+24<=sub[1],`${aspect} ${kind} 压字幕`);
     for(const [px,py,pw,ph] of L.platform)assert.ok(!(x<px+pw&&x+w>px&&y<py+ph&&y+h>py),`${aspect} ${kind} 进入平台占用区`);
-    for(const shape of ['circle','rect']){const [dx,dy,dw,dh]=L.dock[shape];assert.ok(x+w+24<=dx-12||y>=dy+dh+12+24||y+h+24<=dy-12,`${aspect} ${kind} 与${shape}人物窗冲突`);}
+    {const [dx,dy,dw,dh]=L.dock.circle;assert.ok(x+w+24<=dx||y>=dy+dh+24||y+h+24<=dy,`${aspect} ${kind} 动画包络与圆形人物窗冲突`);}
    }
   }
-  const [tx,ty,tw,th]=L.typeSide,[ux,uy,uw,uh]=sceneBoxes(L,{kind:'type'})[1];assert.ok(tx>=ux&&ty>=uy&&tx+tw<=ux+uw&&ty+th<=uy+uh,`${aspect} 大字配图区超出占用框`);
-  assert.ok(L.cards.y+L.cards.hFull+24<=L.subtitle.y,`${aspect} 铺满的卡片压字幕`);
   const [ox,oy,ow,oh]=L.overlayBox,[fx,fy,fw,fh]=L.faceBox;assert.ok(!(ox<fx+fw&&ox+ow>fx&&oy<fy+fh&&oy+oh>fy),`${aspect} 真人包装压脸`);
  }
 });
@@ -124,7 +122,6 @@ test('大卡片占主体，轮播下标平滑推进',()=>{
  for(const aspect of ['9:16','16:9']){
   const L=layoutFor(aspect),[x,y,w,h]=L.hero;
   assert.ok(w>=L.W*.7&&h>=(aspect==='9:16'?700:500),`${aspect} 大卡不够大`);
-  assert.deepEqual(L.boxes.type[0],L.hero);
   assert.ok(L.carousel.w>400&&L.carousel.h>400);
  }
  assert.equal(carouselIndex([0,2,4],0),0);
@@ -140,4 +137,74 @@ test('大卡片碰撞检测在规划阶段生效：压字幕、进平台区报�
   assert.match(lintDesign(mk({x:0,y:300,scale:1})).errors.join(),/字幕区|平台/);
   assert.match(lintDesign(mk({x:0,y:-200,scale:1})).warnings.join()+lintDesign(mk({x:0,y:-200,scale:1})).errors.join(),/人物窗|平台|画布/);
  }
+});
+
+import * as R from '../templates/renderer/rules.mjs';
+import {planSfx,lintPresenter} from './episode-lib.mjs';
+const demoPlan=(aspect='9:16')=>({meta:{duration:24,fps:30,aspect},captions:[
+ {start:0,end:3,text:'首付至少准备三成',key:'三成'},{start:3,end:6,text:'第一看通勤',key:'通勤'},{start:6,end:9,text:'第二看配套',key:'配套'},
+ {start:9,end:12,text:'房子是用来住的',key:'住'},{start:12,end:15,text:'以前买房看涨幅',key:'涨幅'},{start:15,end:18,text:'现在买房看居住',key:'居住'},{start:18,end:24,text:'楼道和电梯最能看出物业',key:'物业'}],
+ scenes:[
+  {from:0,to:3,kind:'type',title:'先想清楚',sourceText:'首付至少准备三成',pip:'circle',items:[{text:'准备三成',at:1,sourceText:'首付至少准备三成'}]},
+  {from:3,to:9,kind:'cards',title:'三件事',sourceText:'第一看通勤',pip:'circle',items:[{text:'通勤',at:3.3,sourceText:'第一看通勤',image:'img/a.jpg'},{text:'配套',at:6.2,sourceText:'第二看配套',image:'img/b.jpg'}]},
+  {from:9,to:12,kind:'sticker',overlay:true,sourceText:'房子是用来住的',pip:'hidden',items:[{text:'用来住的',at:9.4,sourceText:'房子是用来住的'}]},
+  {from:12,to:18,kind:'compare',title:'买房',sourceText:'以前买房看涨幅',pip:'circle',items:[{text:'看涨幅',at:12.5,sourceText:'以前买房看涨幅',image:'img/c.jpg'},{text:'看居住',at:15.2,sourceText:'现在买房看居住',image:'img/d.jpg'}]},
+  {from:18,to:24,kind:'focus',title:'电梯',sourceText:'楼道和电梯',pip:'circle',image:'img/e.jpg',items:[{text:'物业水平',at:19,sourceText:'最能看出物业'}]}]});
+test('卡片内文字比例：标题8–12%、大字18–25%、标签4–6%、不低于最小字号、不溢出可用区（两种画幅）',()=>{
+ for(const aspect of ['9:16','16:9']){
+  const T=R.planTiming(demoPlan(aspect));
+  for(const s of T.scenes){const l=R.sceneLayout(T.g,s,T);
+   for(const x of (l.slides||[l])){const W=x.w??l.box[2],H=x.h??l.box[3];
+    for(const p of x.parts.filter(p=>p.fit)){
+     assert.ok(p.fit.ok,`${aspect} 镜头${s.i+1} ${p.id} 放不下`);
+     assert.ok(p.size>=T.g.minFont,`${aspect} ${p.id} 低于最小字号`);
+     if(p.size>T.g.minFont)assert.ok(p.fit.ratio>=p.fit.lo-.002&&p.fit.ratio<=p.fit.hi+.002,`${aspect} 镜头${s.i+1} ${p.id} 比例 ${p.fit.ratio}`);
+     assert.ok(p.box[0]>=R.GAP-1&&p.box[0]+p.box[2]<=W-R.GAP+1&&p.box[1]+p.box[3]<=H,`${aspect} 镜头${s.i+1} ${p.id} 溢出`);
+    }}}
+  assert.ok(R.padOf(820)>=820*.06&&R.padOf(300)===24);
+ }
+ const f=R.fitType('big','一二三四五六七八九十',740,400,28);assert.equal(f.ok,false);
+});
+test('碰撞（动画全程）：轮播相邻卡投影间距≥24px，接力顺序交接不同时出现，内容避开人物窗缩放',()=>{
+ for(const aspect of ['9:16','16:9']){
+  const g=R.geomFor(aspect);assert.ok(R.carouselMinGap(g.carousel,g.carousel.step)>=R.GAP);
+  const T=R.planTiming(demoPlan(aspect));
+  for(let i=1;i<T.scenes.length;i++){const a=T.scenes[i-1],b=T.scenes[i];assert.ok(b.start>=a.end-1e-6,`${aspect} 镜头${i}/${i+1} 同时出现`);}
+  for(const s of T.scenes){if(s.scene.overlay)continue;for(let t=s.start;t<s.end;t+=1/30){const p=R.samplePresenter(T.changes,t,T.canvas);if(p.opacity>.02)assert.ok(!s.env.some(e=>R.overlaps(e.box,p.box,R.GAP)),`${aspect} ${t} 人物窗压图文`);}}
+  const sub=[g.subtitle.x,g.subtitle.y,g.subtitle.width,g.subtitle.h];
+  for(const s of T.scenes)for(const e of s.env)assert.ok(!R.overlaps(e.box,sub,R.GAP),`${aspect} ${e.name} 压字幕`);
+ }
+ const p=demoPlan();p.scenes[0].placement={x:0,y:150,scale:1};assert.match(lintDesign({plan:p,registry:{assets:[]}}).errors.join(),/字幕区/);
+});
+test('人物窗规则：全屏只给观点镜头，句中不切，相邻镜头不来回跳，缩放连续',()=>{
+ const ok=demoPlan(),errs=[],warns=[];lintPresenter(ok,R.planTiming(ok),errs,warns);assert.deepEqual(errs,[]);
+ const bad=demoPlan();bad.scenes[1].overlay=true;let e=[];lintPresenter(bad,R.planTiming(bad),e,[]);assert.match(e.join(),/全屏只用于观点/);
+ const mid=demoPlan();mid.captions[3]={start:8.5,end:10,text:'房子是用来住的',key:'住'};mid.captions[2].end=8.5;e=[];lintPresenter(mid,R.planTiming(mid),e,[]);assert.match(e.join(),/句中/);
+ const jump=demoPlan();jump.scenes[3].from=12;jump.scenes[3].to=13;jump.scenes[3].items.forEach(i=>i.at=12.3);jump.scenes.splice(4,0,{from:13,to:16,kind:'sticker',overlay:true,sourceText:'以前买房看涨幅',pip:'hidden',items:[{text:'看涨幅',at:13.3,sourceText:'以前买房看涨幅'}]});
+ jump.captions=jump.captions.map(c=>c);e=[];lintPresenter(jump,R.planTiming(jump),e,[]);assert.match(e.join(),/只保持/);
+});
+test('多色板：按语义轮换，单一色调过多报错',()=>{
+ assert.equal(R.toneOfText('首付至少准备三成'),'ember');assert.equal(R.toneOfText('通勤控制在40分钟内'),'ice');assert.equal(R.toneOfText('物业水平'),'teal');assert.equal(R.toneOfText('朝南的户型'),'violet');
+ const T=R.planTiming(demoPlan()),sh=R.toneShares(T);assert.ok(Object.keys(sh).length>=3&&Object.values(sh)[0]<=.6);
+ const mono=demoPlan();mono.scenes.forEach(s=>s.tone='ice');assert.match(lintDesign({plan:mono,registry:{assets:[]}}).errors.join(),/冰蓝.*单一/);
+ assert.deepEqual(R.slideTones({},[{text:'配套'},{text:'绿化'},{text:'物业'}],'ice'),['teal','violet','teal']);
+});
+test('音效自动编排：峰值对齐画面动作±0.12秒，音量≤0.35，关键转场有音效',()=>{
+ const plan=demoPlan(),reg={assets:['whoosh','depth','swell','slide','pop','count','check','strike','shimmer'].map(c=>({id:'sfx-'+c,type:'audio',file:`audio/sfx_${c}.wav`,tags:['sfx:'+c],license:'CC0 1.0',source:'test'}))};
+ const sfx=planSfx(plan,reg,()=>.1);assert.ok(sfx.length>=5);
+ const ev=R.motionEvents(R.planTiming(plan)).map(e=>e.t);
+ for(const s of sfx){assert.ok(s.volume<=.35);assert.ok(ev.some(t=>Math.abs(t-(s.at+.1))<=.12));}
+ assert.ok(sfx.some(s=>s.kind==='swell')&&sfx.some(s=>s.kind==='slide'||s.kind==='whoosh'));
+ plan.sfx=sfx;const ep={plan,registry:reg,assetPaths:new Map(reg.assets.map(a=>[a.file,'/x.wav']))};
+ assert.deepEqual(lintDesign(ep,{peak:()=>.1}).errors.filter(x=>/音效/.test(x)),[]);
+ plan.sfx[0].at=22.8;assert.match(lintDesign(ep,{peak:()=>.1}).errors.join(),/峰值/);
+});
+
+test('人物窗：片头直接以目标状态开场、片尾不起新缩放，15fps 隐藏淡入淡出不跳帧',async()=>{
+  const R=await import('../templates/renderer/rules.mjs');
+  const plan={meta:{aspect:'9:16',fps:15,duration:9},captions:[],scenes:[{from:0,to:3,kind:'type',pip:'circle',items:[]},{from:3,to:6,kind:'cards',pip:'hidden',items:[]},{from:6,to:9,kind:'sticker',pip:'circle',items:[]}]};
+  const T=R.planTiming(plan);
+  assert.ok(T.changes.every(c=>c.at<8.95),'片尾不应再有缩放');
+  const first=T.changes[0];assert.ok(first.end<=0,'片头第一镜应直接开场');
+  for(let t=0;t<9;t+=1/15){const a=R.samplePresenter(T.changes,t,T.canvas),b=R.samplePresenter(T.changes,t+1/15,T.canvas);assert.ok(Math.abs(a.opacity-b.opacity)<=.4,`透明度跳变 ${t}`);}
 });

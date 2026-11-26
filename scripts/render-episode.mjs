@@ -41,7 +41,10 @@ try{
   const filters=[`[1:a:0]asetpts=PTS-STARTPTS,atrim=start=${from}:duration=${duration},asetpts=PTS-STARTPTS,apad,atrim=duration=${duration}[voice]`],mix=['[voice]'];
   for(const [i,effect] of effects.entries()){const label=`effect${i}`;filters.push(`[${files.indexOf(effect.file)+2}:a]asetpts=PTS-STARTPTS,volume=${effect.volume},adelay=${Math.round((effect.at-from)*1000)}:all=1[${label}]`);mix.push(`[${label}]`);}
   if(ep.plan.music){filters.push(`[${files.length+2}:a]atrim=start=${from}:duration=${duration},asetpts=PTS-STARTPTS,volume=${ep.plan.music.volume*.45}[bed]`);mix.push('[bed]');}
-  filters.push(`${mix.join('')}amix=inputs=${mix.length}:duration=first:normalize=0,alimiter=limit=.95:level=false[aout]`);
+  // 人声优先：音效与背景音乐先混成一轨，再用人声做侧链压缩（说话时自动压低 6–8dB，停顿时恢复），最后与人声混合并限幅。
+  if(mix.length>1){
+    filters.push(`${mix.slice(1).join('')}amix=inputs=${mix.length-1}:duration=longest:normalize=0,apad,atrim=duration=${duration}[fx]`,`[voice]asplit=2[vmain][vsc]`,`[fx][vsc]sidechaincompress=threshold=0.04:ratio=5:attack=8:release=260:makeup=1[fxd]`,`[vmain][fxd]amix=inputs=2:duration=first:normalize=0,alimiter=limit=.95:level=false[aout]`);
+  }else filters.push(`[voice]alimiter=limit=.95:level=false[aout]`);
   const finished=path.join(work,'finished.mp4');
   execFileSync('ffmpeg',[...args,'-filter_complex',filters.join(';'),'-map','0:v:0','-map','[aout]','-c:v','copy','-c:a','aac','-b:a','192k','-t',String(duration),'-movflags','+faststart',finished]);
   // 交付成片可保存；原视频与所有证据素材只从原文件读取。

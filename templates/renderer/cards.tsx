@@ -1,205 +1,211 @@
 import React from "react";
 import {interpolate} from "remotion";
-import {C,CLAMP,DUR,EASE,GOLD_TEXT,R,SMOOTH,SURFACE,carouselIndex,enter,mix} from "./design";
-import {Layout} from "./layout";
+import {C,CLAMP,DUR,EASE,INK_TEXT,R,SMOOTH,carouselIndex,enter,mix,rgba,toneOf,toneSurface} from "./design";
+import type {Tone} from "./design";
 import {MgDef,numberOf} from "./semantics";
 import {Badge} from "./ornaments";
-import {Balance,GlyphIcon,Mark,VizArt} from "./mg";
+import {Mark,ToneCtx,VizArt} from "./mg";
+import {carouselPose} from "./rules.mjs";
+import type {CardLayout,Geom,Part,SlideLayout} from "./rules.mjs";
 
+// 大卡片：版式（每块文字/图形/标签的位置与字号）全部来自 rules.mjs，规划检查用同一份版式核对比例、溢出与碰撞。
 export type Slide={text?:string;image?:string;video?:string;videoStart?:number;crop?:string;at:number;sourceText?:string;label?:string};
 export {carouselIndex};
 export type MediaFn=React.FC<{image?:string;video?:string;from:number;videoStart?:number;t:number;crop?:string;scale?:number;dy?:number}>;
+type WordsFn=React.FC<{text:string;t:number;at:number;fill?:string}>;
+const part=(parts:Part[],id:string)=>parts.find(p=>p.id===id);
+const abs=(b:number[]):React.CSSProperties=>({position:"absolute",left:b[0],top:b[1],width:b[2],height:b[3]});
 
-const Sweep:React.FC<{t:number;at:number;radius?:number}>=({t,at,radius=R.card})=>{
+const Sweep:React.FC<{t:number;at:number;radius?:number;tone:Tone}>=({t,at,radius=R.card,tone})=>{
   const p=interpolate(t,[at,at+DUR.glint],[0,1],{...CLAMP,easing:EASE.move});
   if(p<=0||p>=1)return null;
   return <div style={{position:"absolute",inset:0,borderRadius:radius,overflow:"hidden",pointerEvents:"none",mixBlendMode:"screen"}}>
-    <div style={{position:"absolute",top:-40,bottom:-40,width:"46%",left:`${mix(-60,130,p)}%`,transform:"skewX(-18deg)",background:"linear-gradient(90deg,transparent,rgba(255,244,214,.34) 50%,transparent)"}}/>
+    <div style={{position:"absolute",top:-40,bottom:-40,width:"46%",left:`${mix(-60,130,p)}%`,transform:"skewX(-18deg)",background:`linear-gradient(90deg,transparent,${rgba(tone.glow.map(v=>Math.round(v+(255-v)*.6)),.34)} 50%,transparent)`}}/>
   </div>;
 };
 
-// 大卡片壳：黑金玻璃、柔光阴影，无描边框；扫光只上大卡片。
-export const GlassShell:React.FC<{w:number;h:number;t:number;at:number;tone?:"glass"|"gold";radius?:number;style?:React.CSSProperties;glint?:boolean;children?:React.ReactNode}>=({w,h,t,at,tone="glass",radius=R.card,style,glint=true,children})=>{
+// 大卡片壳：按色调的深色渐变玻璃、柔光阴影，无描边框；扫光只上大卡片。
+export const GlassShell:React.FC<{w:number;h:number;t:number;at:number;tone:Tone;strong?:boolean;radius?:number;style?:React.CSSProperties;glint?:boolean;children?:React.ReactNode}>=({w,h,t,at,tone,strong,radius=R.card,style,glint=true,children})=>{
   const p=enter(t,at,.6,EASE.out),o=enter(t,at,.32);
-  return <div style={{position:"relative",width:w,height:h,borderRadius:radius,overflow:"hidden",...SURFACE[tone],opacity:o,transform:`translate3d(0,${(1-p)*36}px,0) scale(${mix(.94,1,p)})`,...style}}>
+  return <ToneCtx.Provider value={tone}><div style={{position:"relative",width:w,height:h,borderRadius:radius,overflow:"hidden",...toneSurface(tone,strong),opacity:o,transform:`translate3d(0,${(1-p)*36}px,0) scale(${mix(.94,1,p)})`,...style}}>
     {children}
-    {glint&&<Sweep t={t} at={at+.45} radius={radius}/>}
-  </div>;
+    {glint&&<Sweep t={t} at={at+.45} radius={radius} tone={tone}/>}
+  </div></ToneCtx.Provider>;
 };
 
+// 实景井：统一提亮（暗素材自动抬亮度），不加暖黄滤镜；dim 用于非焦点卡。
 const PhotoWell:React.FC<{Media:MediaFn;slide:Slide;from:number;t:number;at:number;style?:React.CSSProperties;dim?:number}>=({Media,slide,from,t,at,style,dim=0})=>
   <div style={{position:"absolute",overflow:"hidden",...style}}>
-    <div style={{position:"absolute",inset:-24,filter:`saturate(${mix(.95,.7,dim)}) brightness(${mix(1,.72,dim)}) sepia(.08)`}}>
+    <div style={{position:"absolute",inset:-24,filter:`saturate(${mix(1,.8,dim)}) brightness(${mix(1.1,.82,dim)}) contrast(1.04)`}}>
       <Media image={slide.image} video={slide.video} videoStart={slide.videoStart} from={from} t={t} crop={slide.crop} scale={1.12-enter(t,at,6,EASE.move)*.08} dy={(1-enter(t,at,.7))*-20}/>
     </div>
   </div>;
 
-const VizMod:React.FC<{def?:MgDef;t:number;at:number;size:number;text?:string;style?:React.CSSProperties}>=({def,t,at,size,text,style})=>{
-  if(!def)return null;
+const VizMod:React.FC<{def?:MgDef;t:number;at:number;box?:number[];text?:string}>=({def,t,at,box,text})=>{
+  if(!def||!box)return null;
   const n=text?numberOf(text):undefined,minutes=text?.match(/(\d+)\s*分钟/),ratio=n?.ratio??(minutes?Math.min(1,Number(minutes[1])/60):undefined);
   const p=enter(t,at,.55,EASE.out);
-  return <div style={{width:size,height:size,opacity:p,transform:`scale(${mix(.86,1,p)})`,flexShrink:0,...style}}>
-    <VizArt kind={def.viz} t={t} at={at} w={size} h={size} opts={def.opts} ratio={ratio} glyph={def.glyph}/>
+  return <div style={{...abs(box),opacity:p,transform:`scale(${mix(.86,1,p)})`}}>
+    <VizArt kind={def.viz} t={t} at={at} w={box[2]} h={box[3]} opts={def.opts} ratio={ratio} glyph={def.glyph}/>
   </div>;
 };
+const TextPart:React.FC<{p?:Part;t:number;at:number;text?:string;fill?:string;Words:WordsFn;style?:React.CSSProperties;children?:React.ReactNode}>=({p,t,at,text,fill,Words,style,children})=>
+  p&&text?<div style={{position:"absolute",left:p.box[0],top:p.box[1],fontSize:p.size,lineHeight:1.15,whiteSpace:"nowrap",letterSpacing:p.role==="big"?-2:0,filter:"drop-shadow(0 10px 22px rgba(0,0,0,.5))",...style}}>
+    <Words text={text} t={t} at={at} fill={fill}/>{children}
+  </div>:null;
 
-const gradient=(fill:string):React.CSSProperties=>({backgroundImage:fill,WebkitBackgroundClip:"text",backgroundClip:"text",color:"transparent",WebkitTextFillColor:"transparent"});
-
-// 数据大卡：实景占主体，原文数字/关键词放大，MG 元素作为卡内模块（不再用小方块散落）。
+// 数据大卡：实景区 + 原文关键词放大（大字=卡高18–25%，次级=8–12%），MG 图形占独立区，互不压字。
 export const DataHero:React.FC<{
-  L:Layout;fs:(n:number)=>number;t:number;at:number;from:number;Media:MediaFn;
-  media:Slide;items:{text:string;at:number}[];def?:MgDef;Words:React.FC<{text:string;t:number;at:number;fill?:string}>;
-}>=({L,fs,t,at,from,Media,media,items,def,Words})=>{
-  const [x,y,w,h]=L.hero,land=L.aspect==="16:9",[sx,sy,sw,sh]=L.typeSide;
-  const last=items[items.length-1],num=last?numberOf(last.text):undefined;
-  const viz=Math.round(fs(land?260:240));
+  L:Geom;layout:CardLayout;tone:Tone;t:number;at:number;from:number;Media:MediaFn;
+  media:Slide;items:{text:string;at:number}[];def?:MgDef;Words:WordsFn;
+}>=({L,layout,tone,t,at,from,Media,media,items,def,Words})=>{
+  const [x,y,w,h]=L.hero,photo=part(layout.parts,"photo")!;
   return <div data-layout="data-hero" style={{position:"absolute",left:x,top:y}}>
-    <GlassShell w={w} h={h} t={t} at={at} tone="gold">
-      <PhotoWell Media={Media} slide={media} from={from} t={t} at={at} style={{left:sx-x,top:sy-y,width:sw,height:sh,borderRadius:20}}/>
-      <div style={{position:"absolute",left:land?28:28,top:land?36:sy-y+sh+16,width:land?L.typeTextW:w-56,bottom:28,display:"flex",flexDirection:"column",justifyContent:land?"center":"flex-start"}}>
-        {items.map((item,i)=>{
-          const dim=items[i+1]?enter(t,items[i+1].at,DUR.focus,EASE.move):0,main=i===items.length-1;
-          if(t<item.at)return null;
-          return <div key={i} style={{display:"flex",alignItems:"center",gap:18,marginBottom:main?8:6,opacity:mix(1,.45,dim),transform:`scale(${mix(1,.88,dim)})`,transformOrigin:"0 50%"}}>
-            <div style={{fontSize:fs(main? (item.text.length>5?72:96) : 52),lineHeight:1.1,letterSpacing:-2,filter:"drop-shadow(0 12px 26px rgba(0,0,0,.55))"}}>
-              <Words text={item.text} t={t} at={item.at} fill={main?GOLD_TEXT:undefined}/>
-            </div>
-          </div>;
-        })}
-      </div>
-      <VizMod def={def} t={t} at={at+.35} size={viz} text={last?.text} style={{position:"absolute",left:land?28:undefined,right:land?undefined:28,bottom:28}}/>
+    <GlassShell w={w} h={h} t={t} at={at} tone={tone} strong>
+      <PhotoWell Media={Media} slide={media} from={from} t={t} at={at} style={{...abs(photo.box),borderRadius:20}}/>
+      {items.map((item,i)=>{
+        const p=part(layout.parts,"item"+i),main=i===items.length-1,dim=items[i+1]?enter(t,items[i+1].at,DUR.focus,EASE.move):0;
+        if(t<item.at)return null;
+        return <TextPart key={i} p={p} t={t} at={item.at} text={item.text} fill={main?tone.text:INK_TEXT} Words={Words} style={{opacity:mix(1,.55,dim)}}/>;
+      })}
+      <VizMod def={def} t={t} at={at+.35} box={part(layout.parts,"viz")?.box} text={items.at(-1)?.text}/>
     </GlassShell>
   </div>;
 };
 
-// 对照大卡：一张卡里左右/上下两块实景，不用翻转转场。
+// 对照大卡：一张卡里上下（竖屏）/左右（横屏）两块实景；以前=冰蓝冷调划掉，现在=黑金点亮。
 export const CompareHero:React.FC<{
-  L:Layout;fs:(n:number)=>number;t:number;aAt:number;bAt:number;from:number;Media:MediaFn;
-  a:Slide;b?:Slide;balance?:boolean;marks?:boolean[];
-  Words:React.FC<{text:string;t:number;at:number;fill?:string}>;
-}>=({L,fs,t,aAt,bAt,from,Media,a,b,balance,marks,Words})=>{
-  const [x,y,w,h]=L.hero,row=L.compare.dir==="row";
-  const pa=enter(t,aAt,.55,EASE.out),pb=enter(t,bAt,.6,EASE.out),strike=enter(t,bAt+.18,.42,EASE.move),dim=enter(t,bAt,DUR.focus,EASE.move);
-  const gap=16,aw=row?(w-48-gap)/2:w-48,ah=row?h-48:(h-48-gap)/2;
-  const Face:React.FC<{slide:Slide;at:number;left:number;top:number;ww:number;hh:number;now:boolean;label:string;ok?:boolean}>=({slide,at,left,top,ww,hh,now,label,ok})=>
-    <div style={{position:"absolute",left,top,width:ww,height:hh,borderRadius:22,overflow:"hidden",opacity:enter(t,at,.3)}}>
-      <PhotoWell Media={Media} slide={slide} from={from} t={t} at={at} dim={now?0:dim*.8} style={{inset:0}}/>
-      <div style={{position:"absolute",inset:0,background:now?"linear-gradient(180deg,rgba(14,11,8,.15),rgba(14,11,8,.15) 40%,rgba(14,11,8,.82))":"linear-gradient(180deg,rgba(14,11,8,.2),rgba(14,11,8,.75))"}}/>
-      <div style={{position:"absolute",left:22,top:18,padding:"6px 14px",borderRadius:999,background:now?"rgba(232,194,122,.2)":"rgba(255,255,255,.08)",color:now?C.gold:C.inkDim,fontSize:fs(24),fontWeight:700}}>{label}</div>
-      {ok!==undefined&&<div style={{position:"absolute",right:18,top:16}}><Mark t={t} at={at+.2} ok={ok} size={fs(52)}/></div>}
-      <div style={{position:"absolute",left:22,right:22,bottom:22,fontSize:fs(now?72:56),lineHeight:1.1}}>
+  L:Geom;layout:CardLayout;t:number;aAt:number;bAt:number;from:number;Media:MediaFn;
+  a:Slide;b?:Slide;Words:WordsFn;
+}>=({L,layout,t,aAt,bAt,from,Media,a,b,Words})=>{
+  const [x,y,w,h]=L.hero,ice=toneOf("ice"),gold=toneOf("gold");
+  const strike=enter(t,bAt+.18,.42,EASE.move),dim=enter(t,bAt,DUR.focus,EASE.move);
+  const Face:React.FC<{slide:Slide;i:number;at:number;now:boolean}>=({slide,i,at,now})=>{
+    const face=part(layout.parts,"face"+i)!,[fx,fy]=face.box,chip=part(layout.parts,"chip"+i),mark=part(layout.parts,"mark"+i),text=part(layout.parts,"item"+i);
+    const tone=now?gold:ice,rel=(b:number[])=>[b[0]-fx,b[1]-fy,b[2],b[3]];
+    return <ToneCtx.Provider value={tone}><div style={{...abs(face.box),borderRadius:22,overflow:"hidden",opacity:enter(t,at,.3),boxShadow:`0 0 0 1px ${rgba(tone.glow,now?.0:.0)},0 18px 40px -14px rgba(0,0,0,.6)`}}>
+      <PhotoWell Media={Media} slide={slide} from={from} t={t} at={at} dim={now?0:dim*.7} style={{inset:0}}/>
+      <div style={{position:"absolute",inset:0,background:now?`linear-gradient(180deg,rgba(14,11,8,.1),rgba(14,11,8,.12) 40%,rgba(14,11,8,.8))`:`linear-gradient(180deg,${rgba([16,26,40],.25)},${rgba([10,16,26],.78)})`}}/>
+      {chip&&<div style={{...abs(rel(chip.box)),borderRadius:999,display:"grid",placeItems:"center",background:rgba(tone.glow,.2),color:tone.hi,fontSize:chip.size,fontWeight:700,lineHeight:1}}>{slide.label||chip.text}</div>}
+      {mark&&<div style={abs(rel(mark.box))}><Mark t={t} at={at+(now?.55:.2)} ok={now} size={mark.box[2]}/></div>}
+      {text&&<div style={{position:"absolute",left:text.box[0]-fx,top:text.box[1]-fy,fontSize:text.size,lineHeight:1.15,whiteSpace:"nowrap",filter:"drop-shadow(0 10px 22px rgba(0,0,0,.5))"}}>
         <div style={{position:"relative",display:"inline-block"}}>
-          <Words text={slide.text||""} t={t} at={at+.08} fill={now?GOLD_TEXT:undefined}/>
-          {!now&&<div style={{position:"absolute",left:-4,right:-4,top:"54%",height:5,borderRadius:5,background:C.wine,transformOrigin:"0 50%",transform:`scaleX(${strike})`}}/>}
+          <Words text={slide.text||""} t={t} at={at+.08} fill={now?gold.text:INK_TEXT}/>
+          {!now&&<div style={{position:"absolute",left:-4,right:-4,top:"54%",height:Math.max(4,Math.round(text.size!*.07)),borderRadius:5,background:C.wine,transformOrigin:"0 50%",transform:`scaleX(${strike})`}}/>}
         </div>
-      </div>
-    </div>;
-  return <div data-layout="compare-hero" style={{position:"absolute",left:x,top:y}}>
-    <GlassShell w={w} h={h} t={t} at={aAt}>
-      {t>=aAt&&<Face slide={a} at={aAt} left={24} top={24} ww={aw} hh={ah} now={false} label={a.label||"以前"} ok={marks?false:undefined}/>}
-      {b&&t>=bAt&&<Face slide={b} at={bAt} left={row?24+aw+gap:24} top={row?24:24+ah+gap} ww={row?w-48-aw-gap:aw} hh={ah} now label={b.label||"现在"} ok={marks?true:undefined}/>}
-      {balance&&b&&<div style={{position:"absolute",left:(w/2)-fs(80),top:row?h-fs(110): (h/2)-fs(40),zIndex:2}}><Balance t={t} aAt={aAt} bAt={bAt} w={fs(160)}/></div>}
-    </GlassShell>
-  </div>;
-};
-
-// 实景重点大卡：视频/图片铺满卡片，底部关键词，可附一块大号信息图形。
-export const MediaHero:React.FC<{
-  L:Layout;fs:(n:number)=>number;t:number;at:number;from:number;Media:MediaFn;
-  media:Slide;text?:string;def?:MgDef;Words:React.FC<{text:string;t:number;at:number;fill?:string}>;
-}>=({L,fs,t,at,from,Media,media,text,def,Words})=>{
-  const [x,y,w,h]=L.hero,zoom=enter(t,at,.7,EASE.out);
-  return <div data-layout="media-hero" style={{position:"absolute",left:x,top:y}}>
-    <GlassShell w={w} h={h} t={t} at={at}>
-      <PhotoWell Media={Media} slide={media} from={from} t={t} at={at} style={{inset:0}}/>
-      <div style={{position:"absolute",inset:0,background:L.aspect==="16:9"?"linear-gradient(90deg,rgba(12,10,8,.55),rgba(12,10,8,.05) 50%,rgba(12,10,8,.4)),linear-gradient(180deg,rgba(12,10,8,.2),transparent 30%,rgba(12,10,8,.78))":"linear-gradient(180deg,rgba(12,10,8,.2),transparent 36%,rgba(12,10,8,.82))"}}/>
-      {text&&<div style={{position:"absolute",left:36,right:36,bottom:32,display:"flex",alignItems:"center",gap:20}}>
-        <div style={{fontSize:fs(text.length>5?72:92),lineHeight:1.1,letterSpacing:-2,transform:`scale(${mix(1.16,1,zoom)})`,transformOrigin:"0 60%",filter:"drop-shadow(0 10px 24px rgba(0,0,0,.6))"}}>
-          <Words text={text} t={t} at={at} fill={GOLD_TEXT}/>
-        </div>
-        <VizMod def={def} t={t} at={at+.3} size={fs(200)} text={text}/>
       </div>}
+    </div></ToneCtx.Provider>;
+  };
+  return <div data-layout="compare-hero" style={{position:"absolute",left:x,top:y}}>
+    <GlassShell w={w} h={h} t={t} at={aAt} tone={b&&t>=bAt?gold:ice}>
+      {t>=aAt&&<Face slide={a} i={0} at={aAt} now={false}/>}
+      {b&&t<bAt+.3&&(()=>{const f=part(layout.parts,"face1");if(!f)return null;const fade=1-enter(t,bAt,.3);
+        // 后半卡预告：B 的实景先以虚化暗影占位，避免出现大面积纯色空卡，B 出现时清晰化接替
+        return <div style={{...abs(f.box),borderRadius:22,overflow:"hidden",opacity:.42*enter(t,aAt+.25,.5)*fade}}>
+          <div style={{position:"absolute",inset:-24,filter:"blur(10px) saturate(.7)"}}><PhotoWell Media={Media} slide={b} from={from} t={t} at={aAt} style={{inset:24}}/></div>
+        </div>;})()}
+      {b&&t>=bAt&&<Face slide={b} i={1} at={bAt} now/>}
     </GlassShell>
   </div>;
 };
 
-const SlideFace:React.FC<{slide:Slide;t:number;at:number;from:number;Media:MediaFn;fs:(n:number)=>number;i:number;active:boolean;Words:React.FC<{text:string;t:number;at:number;fill?:string}>;def?:MgDef}>=({slide,t,at,from,Media,fs,i,active,Words,def})=>
-  <>
-    <PhotoWell Media={Media} slide={slide} from={from} t={t} at={at} dim={active?0:.45} style={{inset:0}}/>
-    <div style={{position:"absolute",inset:0,background:"linear-gradient(180deg,rgba(14,11,8,.12),transparent 30%,rgba(14,11,8,.88))"}}/>
-    <div style={{position:"absolute",left:20,top:20}}><Badge n={i+1} t={t} at={at} size={fs(48)}/></div>
-    {slide.text&&<div style={{position:"absolute",left:24,right:24,bottom:28,display:"flex",alignItems:"flex-end",justifyContent:"space-between",gap:12}}>
-      <div style={{fontSize:fs(active?64:48),lineHeight:1.1,filter:"drop-shadow(0 8px 18px rgba(0,0,0,.6))"}}><Words text={slide.text} t={t} at={at+.08} fill={active?GOLD_TEXT:undefined}/></div>
-      {active&&def&&<VizMod def={def} t={t} at={at+.25} size={fs(140)} text={slide.text}/>}
-    </div>}
-  </>;
+// 实景重点大卡：视频/图片铺满卡片，底部关键词（卡高18–25%），信息图形在关键词上方右侧。
+export const MediaHero:React.FC<{
+  L:Geom;layout:CardLayout;tone:Tone;t:number;at:number;from:number;Media:MediaFn;
+  media:Slide;text?:string;textAt?:number;def?:MgDef;Words:WordsFn;
+}>=({L,layout,tone,t,at,from,Media,media,text,textAt=at,def,Words})=>{
+  const [x,y,w,h]=L.hero,zoom=enter(t,textAt,.7,EASE.out),tp=part(layout.parts,"text");
+  const p=tp;
+  return <div data-layout="media-hero" style={{position:"absolute",left:x,top:y}}>
+    <GlassShell w={w} h={h} t={t} at={at} tone={tone}>
+      <PhotoWell Media={Media} slide={media} from={from} t={t} at={at} style={{inset:0}}/>
+      <div style={{position:"absolute",inset:0,background:L.aspect==="16:9"?"linear-gradient(90deg,rgba(12,10,8,.5),rgba(12,10,8,.04) 50%,rgba(12,10,8,.3)),linear-gradient(180deg,rgba(12,10,8,.16),transparent 30%,rgba(12,10,8,.74))":"linear-gradient(180deg,rgba(12,10,8,.16),transparent 36%,rgba(12,10,8,.78))"}}/>
+      {t>=textAt&&<TextPart p={p} t={t} at={textAt} text={text} fill={tone.text} Words={Words} style={{transform:`scale(${mix(1.08,1,zoom)})`,transformOrigin:"0 60%"}}/>}
+      <VizMod def={def} t={t} at={textAt+.3} box={part(layout.parts,"viz")?.box} text={text}/>
+    </GlassShell>
+  </div>;
+};
 
-// 图片卡片轮播：透视、近大远小、远处虚化变暗，焦点卡居中放大，SMOOTH 推移。
+const SlideFace:React.FC<{slide:Slide;lay:SlideLayout;tone:Tone;t:number;at:number;from:number;Media:MediaFn;i:number;active:boolean;Words:WordsFn;def?:MgDef}>=({slide,lay,tone,t,at,from,Media,i,active,Words,def})=>{
+  const badge=part(lay.parts,"badge")!;
+  return <ToneCtx.Provider value={tone}>
+    <PhotoWell Media={Media} slide={slide} from={from} t={t} at={at} dim={active?0:.35} style={{inset:0}}/>
+    <div style={{position:"absolute",inset:0,background:"linear-gradient(180deg,rgba(14,11,8,.1),transparent 34%,rgba(14,11,8,.82))"}}/>
+    <div style={{position:"absolute",left:badge.box[0],top:badge.box[1]}}><Badge n={i+1} t={t} at={at} size={badge.box[2]} tone={tone}/></div>
+    <TextPart p={part(lay.parts,"text")} t={t} at={at+.08} text={slide.text} fill={active?tone.text:INK_TEXT} Words={Words}/>
+    {active&&<VizMod def={def} t={t} at={at+.25} box={part(lay.parts,"viz")?.box} text={slide.text}/>}
+  </ToneCtx.Provider>;
+};
+
+// 图片卡片轮播（≤5 张）：透视、近大远小、远处虚化，焦点卡居中；相邻两张推移全程投影间距≥24px（rules.mjs 计算步距），
+// 侧卡保持足够亮度与尺寸；主体框外裁切并做边缘渐隐，不压标题与字幕。
 export const ImageCarousel:React.FC<{
-  L:Layout;fs:(n:number)=>number;t:number;from:number;Media:MediaFn;slides:Slide[];
-  Words:React.FC<{text:string;t:number;at:number;fill?:string}>;defFor?:(s:Slide)=>MgDef|undefined;
-}>=({L,fs,t,from,Media,slides,Words,defFor})=>{
-  const [x,y,w,h]=L.hero,{w:cw,h:ch,step,side}=L.carousel;
-  const ats=slides.map(s=>s.at),k=carouselIndex(ats,t),cx=w/2,cy=h/2;
-  const vis=slides.map((d,i)=>({d,i,pos:i-k})).filter(c=>Math.abs(c.pos)<1.95).sort((a,b)=>Math.abs(b.pos)-Math.abs(a.pos));
-  const enterAt=slides[0]?.at??from;
-  return <div data-layout="carousel" style={{position:"absolute",left:x,top:y,width:w,height:h,perspective:1800,perspectiveOrigin:"50% 50%"}}>
+  L:Geom;layouts:SlideLayout[];tones:Tone[];t:number;from:number;Media:MediaFn;slides:Slide[];
+  Words:WordsFn;defFor?:(s:Slide)=>MgDef|undefined;
+}>=({L,layouts,tones,t,from,Media,slides,Words,defFor})=>{
+  const [x,y,w,h]=L.hero,c=L.carousel,{w:cw,h:ch}=c;
+  const ats=slides.map(s=>s.at),k=carouselIndex(ats,t,DUR.carousel),cx=w/2,cy=h/2;
+  const vis=slides.map((d,i)=>({d,i,pos:i-k})).filter(v=>Math.abs(v.pos)<1.95).sort((a,b)=>Math.abs(b.pos)-Math.abs(a.pos));
+  const enterAt=slides[0]?.at??from,fade=`linear-gradient(90deg,transparent 0,#000 56px,#000 calc(100% - 56px),transparent 100%)`;
+  return <div data-layout="carousel" style={{position:"absolute",left:x,top:y,width:w,height:h,overflow:"hidden",WebkitMaskImage:fade,maskImage:fade,perspective:c.persp,perspectiveOrigin:"50% 50%"}}>
     {vis.map(({d,i,pos})=>{
-      const a=Math.abs(pos),sg=Math.sign(pos)||1,a1=Math.min(a,1);
-      const dx=sg*(step*a1+Math.max(0,a-1)*step*.5);
-      const rot=-sg*(a1*34+Math.sin(Math.PI*a1)*22);
-      const sc=1-(1-side)*a1,z=-a1*260,o=enter(t,enterAt,.4)*(a<=1?1:Math.max(0,1-(a-1)/.9));
-      const blur=a1*5,bright=1-.5*a1;
-      return <div key={i} style={{position:"absolute",left:cx-cw/2,top:cy-ch/2,width:cw,height:ch,zIndex:20-Math.round(a*10),opacity:o,
-        transform:`translateX(${dx}px) translateZ(${z}px) rotateY(${rot}deg) scale(${sc})`,
-        filter:`brightness(${bright}) saturate(${1-.28*a1}) blur(${blur}px)`,transformStyle:"preserve-3d",
-        borderRadius:R.card,overflow:"hidden",boxShadow:SURFACE.gold.boxShadow}}>
-        <div style={{position:"absolute",inset:0,...(i===Math.round(k)?SURFACE.gold:SURFACE.glass),borderRadius:R.card}}/>
-        <SlideFace slide={d} t={t} at={d.at} from={from} Media={Media} fs={fs} i={i} active={a<.35} Words={Words} def={defFor?.(d)}/>
-        {a<.2&&<Sweep t={t} at={d.at+.4}/>}
+      const p=carouselPose(c,pos,c.step),a=Math.abs(pos),o=enter(t,enterAt,.4)*p.opacity;
+      return <div key={i} style={{position:"absolute",left:cx-cw/2,top:cy-ch/2,width:cw,height:ch,zIndex:p.z,opacity:o,
+        transform:`translateX(${p.dx}px) rotateY(${p.rot}deg) scale(${p.sc})`,
+        filter:`brightness(${p.bright}) saturate(${1-.18*Math.min(a,1)}) blur(${p.blur}px)`,
+        borderRadius:R.card,overflow:"hidden",...toneSurface(tones[i]||toneOf(),a<.5)}}>
+        <SlideFace slide={d} lay={layouts[i]} tone={tones[i]||toneOf()} t={t} at={d.at} from={from} Media={Media} i={i} active={a<.35} Words={Words} def={defFor?.(d)}/>
+        {a<.2&&<Sweep t={t} at={d.at+.4} tone={tones[i]||toneOf()}/>}
       </div>;
     })}
   </div>;
 };
 
-// 纵深隧道：后方卡片缩小虚化，焦点卡推向镜头后由下一张接住。
+// 纵深推进：一张大卡固定在原位，镜头「穿过」当前实景推向下一张——旧画面放大虚化淡出、新画面由远及近变清晰，
+// 卡壳只做 3% 呼吸，不会出现两张卡叠在一起；文字与编号随当前张替换。
 export const DepthTunnel:React.FC<{
-  L:Layout;fs:(n:number)=>number;t:number;from:number;Media:MediaFn;slides:Slide[];
-  Words:React.FC<{text:string;t:number;at:number;fill?:string}>;defFor?:(s:Slide)=>MgDef|undefined;
-}>=({L,fs,t,from,Media,slides,Words,defFor})=>{
-  const [x,y,w,h]=L.hero,cw=w*0.86,ch=h*0.78,ox=(w-cw)/2,oy0=(h-ch)/2+40;
-  const ats=slides.map(s=>s.at),k=carouselIndex(ats,t,.75),enterAt=slides[0]?.at??from;
-  const vis=slides.map((d,i)=>({d,i,pos:i-k})).filter(c=>c.pos>-0.25&&c.pos<2.4).sort((a,b)=>b.pos-a.pos);
-  return <div data-layout="tunnel" style={{position:"absolute",left:x,top:y,width:w,height:h,perspective:1400,transformStyle:"preserve-3d"}}>
-    {vis.map(({d,i,pos})=>{
-      const a=Math.max(0,pos),sc=1-a*.24,oy=-a*150,o=enter(t,enterAt,.4)*Math.max(0,1-a*.18);
-      const passing=pos<0,out=passing?SMOOTH(-pos/.8):0;
-      return <div key={i} style={{position:"absolute",left:ox,top:oy0,width:cw,height:ch,zIndex:20-i,opacity:o*(1-out),
-        transform:`translateY(${oy+out*80}px) scale(${sc*(1-out*.06)})`,
-        borderRadius:R.card,overflow:"hidden",boxShadow:SURFACE.gold.boxShadow}}>
-        <div style={{position:"absolute",inset:0,...SURFACE.glass}}/>
-        <SlideFace slide={d} t={t} at={d.at} from={from} Media={Media} fs={fs} i={i} active={Math.abs(pos)<.35} Words={Words} def={defFor?.(d)}/>
-        {a>.05&&<div style={{position:"absolute",inset:0,background:`rgba(8,6,4,${.25+a*.25})`,pointerEvents:"none"}}/>}
-        {Math.abs(pos)<.2&&<Sweep t={t} at={d.at+.4}/>}
-      </div>;
-    })}
+  L:Geom;layouts:SlideLayout[];tones:Tone[];card:number[];t:number;from:number;Media:MediaFn;slides:Slide[];
+  Words:WordsFn;defFor?:(s:Slide)=>MgDef|undefined;
+}>=({L,layouts,tones,card,t,from,Media,slides,Words,defFor})=>{
+  const [x,y]=L.hero,[ox,oy,cw,ch]=card;
+  const ats=slides.map(s=>s.at),k=carouselIndex(ats,t,DUR.tunnel),enterAt=slides[0]?.at??from,cur=Math.min(slides.length-1,Math.round(k)),frac=k-Math.floor(k);
+  const tone=tones[cur]||toneOf(),lay=layouts[cur],d=slides[cur],badge=part(lay.parts,"badge")!;
+  const pulse=1-.03*Math.sin(Math.PI*frac),textOp=1-SMOOTH(Math.abs(k-cur)/.5);
+  return <div data-layout="tunnel" style={{position:"absolute",left:x+ox,top:y+oy}}>
+    <GlassShell w={cw} h={ch} t={t} at={enterAt} tone={tone} strong style={{scale:String(pulse)}}>
+      {slides.map((sl,i)=>{
+        const pos=i-k;if(pos<=-1||pos>=1)return null;
+        let sc=1,op=1,blur=0;
+        if(pos<0){const u=-pos;sc=1+.3*SMOOTH(u);op=1-SMOOTH(u/.75);blur=u*7;}
+        else if(pos>0){const v=SMOOTH(1-pos);sc=mix(.86,1,v);op=SMOOTH((1-pos-.25)/.75);blur=(1-v)*8;}
+        if(op<=.001)return null;
+        return <div key={i} style={{position:"absolute",inset:0,opacity:op,transform:`scale(${sc})`,filter:blur>.05?`blur(${blur}px)`:undefined}}>
+          <PhotoWell Media={Media} slide={sl} from={from} t={t} at={sl.at} style={{inset:0}}/>
+        </div>;
+      })}
+      <div style={{position:"absolute",inset:0,background:"linear-gradient(180deg,rgba(14,11,8,.1),transparent 34%,rgba(14,11,8,.82))"}}/>
+      <div style={{position:"absolute",left:badge.box[0],top:badge.box[1],opacity:textOp}}><Badge n={cur+1} t={t} at={d.at} size={badge.box[2]} tone={tone}/></div>
+      <div style={{opacity:textOp}}><TextPart p={part(lay.parts,"text")} t={t} at={d.at+.08} text={d.text} fill={tone.text} Words={Words}/></div>
+      <div style={{opacity:textOp}}><VizMod def={defFor?.(d)} t={t} at={d.at+.25} box={part(lay.parts,"viz")?.box} text={d.text}/></div>
+    </GlassShell>
   </div>;
 };
 
-// 真人包装用的宽金句卡（落在 overlay 区，不压脸）。
+// 金句卡（真人包装落在 overlay 区，不压脸）：字号=卡高18–25%，放不下自动换成上下两行。
 export const QuoteBar:React.FC<{
-  box:number[];fs:(n:number)=>number;t:number;items:{text:string;at:number;ok?:boolean}[];
-  Words:React.FC<{text:string;t:number;at:number;fill?:string}>;
-}>=({box:[x,y,w,h],fs,t,items,Words})=>{
-  const at=items[0]?.at??0;
+  layout:CardLayout;tone:Tone;t:number;start?:number;items:{text:string;at:number;ok?:boolean}[];Words:WordsFn;
+}>=({layout,tone,t,start,items,Words})=>{
+  const [x,y,w,h]=layout.box,at=start??items[0]?.at??0;
   return <div data-layout="quote-bar" style={{position:"absolute",left:x,top:y}}>
-    <GlassShell w={w} h={h} t={t} at={at} tone="gold" radius={R.card}>
-      <div style={{position:"absolute",inset:0,display:"flex",alignItems:"center",justifyContent:"space-evenly",padding:"10px 24px"}}>
-        {items.map((item,i)=>t>=item.at&&<div key={i} style={{display:"flex",alignItems:"center",gap:16,opacity:enter(t,item.at,.3),transform:`translateY(${(1-enter(t,item.at,.55,EASE.back))*20}px)`}}>
-          {item.ok!==undefined&&<Mark t={t} at={item.at+.1} ok={item.ok} size={fs(56)}/>}
-          <div style={{fontSize:fs(item.text.length>5?48:60),lineHeight:1.1}}><Words text={item.text} t={t} at={item.at+.04} fill={item.ok===false?undefined:GOLD_TEXT}/></div>
-        </div>)}
-      </div>
+    <GlassShell w={w} h={h} t={t} at={at} tone={tone} strong>
+      {items.map((item,i)=>{
+        if(t<item.at)return null;
+        const mark=part(layout.parts,"mark"+i),lift={opacity:enter(t,item.at,.3),transform:`translateY(${(1-enter(t,item.at,.55,EASE.back))*20}px)`};
+        return <React.Fragment key={i}>
+          {mark&&item.ok!==undefined&&<div style={{...abs(mark.box),...lift}}><Mark t={t} at={item.at+.1} ok={item.ok} size={mark.box[2]}/></div>}
+          <TextPart p={part(layout.parts,"item"+i)} t={t} at={item.at+.04} text={item.text} fill={item.ok===false?INK_TEXT:tone.text} Words={Words} style={lift}/>
+        </React.Fragment>;
+      })}
     </GlassShell>
   </div>;
 };
