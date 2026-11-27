@@ -21,6 +21,19 @@ export function numberOf(text){
   return undefined;
 }
 // 跳动时长 dur 最长 1.1s；必须在「文字开始退场/被下一张替换」之前至少 settle=0.3s 落到终值；可用时间不足 min 时不跳，直接显示终值。
+// 轮播舞台边缘：舞台在画面内部的边一律用 ≥24px 的柔和渐隐遮罩（不硬裁切），焦点卡静止时不落进渐隐区。
+export const CAROUSEL_FADE_MIN=24;
+// 金句卡：首句文字在卡片开始进场后 lead 秒内出现（空白≤0.08s）；首句晚于卡片时卡片推迟进场对齐首句。对错标记比文字晚 markDelay 秒弹出。
+export const QUOTE={lead:.05,maxBlank:.08,markDelay:.35};
+// 人声优先混音（通用）：音效与背景音乐先混成一轨 [fx]，用人声做侧链压缩（说话时压低、停顿恢复），再与人声混合并限幅。
+// 验收：人声段内音效能量须比人声低 ≥ DUCK.minMarginDb（npm test 用合成信号验证，演示期用测试人声验证）。
+export const DUCK={threshold:.04,ratio:5,attack:8,release:260,makeup:1,limit:.95,minMarginDb:6};
+export function duckGraph(fxInputs,duration,voice='[voice]',out='[aout]'){
+  if(!fxInputs.length)return [`${voice}alimiter=limit=${DUCK.limit}:level=false${out}`];
+  return [`${fxInputs.join('')}amix=inputs=${fxInputs.length}:duration=longest:normalize=0,apad,atrim=duration=${duration}[fx]`,`${voice}asplit=2[vmain][vsc]`,
+    `[fx][vsc]sidechaincompress=threshold=${DUCK.threshold}:ratio=${DUCK.ratio}:attack=${DUCK.attack}:release=${DUCK.release}:makeup=${DUCK.makeup}[fxd]`,
+    `[vmain][fxd]amix=inputs=2:duration=first:normalize=0,alimiter=limit=${DUCK.limit}:level=false${out}`];
+}
 export const COUNT={dur:1.1,settle:.3,min:.35};
 export const isCounted=text=>{const n=text?numberOf(text):undefined;return !!n&&!n.chinese;};
 export function countWindow(at,deadline=Infinity){
@@ -43,7 +56,7 @@ export const GEOM={
   heading:{x:64,y:330,w:530},dock:{circle:[656,238,220,220,110],rect:[630,205,230,286,28]},
   platform:[[0,0,1080,180],[900,520,180,1080],[0,1550,1080,370]],faceBox:[300,380,480,560],safe:[64,190,836,1320],
   subtitle:{x:180,y:1410,width:720,h:90,font:48,maxChars:13},overlayBox:[64,1050,820,280],hero:P_HERO,
-  carousel:{w:864,h:700,side:.56,rot:16,persp:1800,stage:[0,540,900,740],cx:464,fade:[20,4]},relay:[0,40],enterDy:36,compareDir:'col',minFont:28},
+  carousel:{w:852,h:700,side:.56,rot:16,persp:1800,stage:[0,540,900,740],cx:450,fade:[24,24]},relay:[0,40],enterDy:36,compareDir:'col',minFont:28},
  '16:9':{aspect:'16:9',W:1920,H:1080,fontScale:.9,typeScale:1.32,
   heading:{x:96,y:116,w:900},dock:{circle:[1580,110,240,240,120],rect:[1556,92,280,350,28]},
   platform:[[0,0,1920,60],[0,1010,1920,70]],faceBox:[640,90,640,640],safe:[96,60,1364,950],
@@ -308,8 +321,10 @@ export function planTiming(plan){
     // 真人全屏包装（金句卡）：人物窗放大停稳后再进场，缩小开始前先退场，不和缩放动作抢画面。
     if(s.overlay){const c=changeAt(s.from);if(c&&c.morph)start=Math.max(start,Math.min(c.end-.15,s.to-1));const d=changeAt(s.to);if(d&&d.morph)end=Math.max(start+.8,Math.min(end,d.start));}
     if(i>0&&out[i-1].end>start&&!rin&&env[i].some(e=>env[i-1].some(f=>overlaps(e.box,f.box,GAP))))start=out[i-1].end;
-    const mode=sceneMode(s),lead=mode==='quote'?.2:.12;// 金句卡：卡片入场（0.56s）进行到后半段首句文字即开始出现，不空等
-    const items=(s.items||[]).map((it,j)=>Math.min(Math.max(it.at,start+lead+j*.12),Math.max(start,end-.4)));
+    const mode=sceneMode(s),lead=mode==='quote'?QUOTE.lead:.12;
+    let items=(s.items||[]).map((it,j)=>Math.min(Math.max(it.at,start+lead+j*.12),Math.max(start,end-.4)));
+    // 金句卡与首句几乎同时出现：首句比卡片晚时，卡片推迟到首句前 lead 秒进场
+    if(mode==='quote'&&items.length&&items[0]>start+lead+1e-6){start=items[0]-lead;items=items.map((v,j)=>j===0?Math.max(v,start+lead):v);}
     let slides=[];
     if(mode==='carousel'||mode==='tunnel'){
       slides=rawSlides(s).map(sl=>({...sl,at:sl.itemIndex!==undefined?items[sl.itemIndex]:Math.max(start,sl.at??start+.25)})).sort((a,b)=>a.at-b.at).slice(0,MAX_SLIDES);
@@ -383,7 +398,7 @@ export function motionEvents(timing){
       const t=s.items[j];
       if(isCounted(it.text)){const sl=s.slides.find(x=>x.text===it.text),w=countWindow(sl?sl.at+.08:t,sl?sl.countDeadline:s.countDeadline);if(w.dur>0)push(w.end,'countEnd',`${L}「${it.text}」计数落定`);}
       if(s.mode==='compare'&&j===1){push(t+.3,'strike',`${L}旧观点划掉`);push(t+.65,'check',`${L}新观点打勾`);}
-      const m=s.marks;if(s.mode==='quote'&&m&&m[j]!==undefined)push(t+.25,m[j]?'check':'strike',`${L}「${it.text}」${m[j]?'打勾':'打叉'}`);
+      const m=s.marks;if(s.mode==='quote'&&m&&m[j]!==undefined)push(t+QUOTE.markDelay+.1,m[j]?'check':'strike',`${L}「${it.text}」${m[j]?'打勾':'打叉'}`);
       if(s.mode==='data'||s.mode==='media')push(t+.05,'item',`${L}「${it.text}」出现`);
     });
   }

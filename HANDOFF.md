@@ -18,7 +18,9 @@
 
 ## 使用限制
 
-- 导演流程支持竖屏 1080×1920 与横屏 1920×1080（meta.aspect，建单期 --aspect 或按原片方向自动）；原有方案编辑器的schemaVersion 3不直接用于导演导出。
+- 导演流程支持竖屏 1080×1920 与横屏 1920×1080（meta.aspect）。画幅自动适配：create-episode 用 ffprobe 读宽高与旋转（tags.rotate / displaymatrix rotation，含 ±90/270），按显示方向宽>高→16:9、高>宽→9:16，长短边比<1.1 接近正方形时退出码 2 并提示向用户确认后用 --aspect 指定；实现见 scripts/episode-lib.mjs 的 orientationOf / chooseAspect / NEAR_SQUARE，meta 记录 aspectSource/orientation/sourceSize/sourceRotation，smoke 不传 --aspect 走自动判断；包装台标题显示“按原片自动”。
+- 开始一期先问用户有无本地素材（现场实拍、楼盘图片、视频等）：有则截图或告知路径，按路径只读使用并优先排入对应镜头，仍守素材禁忌；没有直接上网找。见 SKILL.md 开头。
+原有方案编辑器的schemaVersion 3不直接用于导演导出。
 - 横屏人物窗、真人包装的避脸框按「人在画面中间」设定；人站在一侧的横屏原片需调整 meta.faceBox 或拖动包装。
 - 镜头内部的图片更换、复杂布局由AI更新方案或组件；图文拖动作用于当前镜头整体。
 - 关键元素安全仍需静帧和运动检查；任意布局下的全片自动防碰撞尚未覆盖。
@@ -27,7 +29,7 @@
 
 ## 验证
 
-独立仓库目录的TypeScript/Vite构建通过；19项自动检查通过（含两种画幅的排版占用、避脸、人物窗连续性与语义识别）。smoke 竖屏、横屏各导出一次并完整解码通过。2026-11-26 在 Linux 上用生成的中国男性主播占位图与通用房产文案做了六类包装静帧、关键动效序列与3秒小样，包装台拖动与保存实测可用；smoke 演示导出通过。9秒演示视频导出并完整解码通过；网页拖动保存、刷新恢复与调整进入渲染已实测。本地模型转写测试通过，已过滤完全静音内的识别幻听；专名、数字仍需核对。独立环境验证运行于macOS与Linux；Windows尚未实机验证。演示使用程序人物与测试音，不包含用户原片。
+独立仓库目录的TypeScript/Vite构建通过；30项自动检查通过（npm test，含两种画幅的排版占用、避脸、人物窗连续性、语义识别、数字跳动、轮播舞台渐隐、金句卡空白、画幅自动适配与人声压低）。smoke 竖屏、横屏各导出一次并完整解码通过。2026-11-26 在 Linux 上用生成的中国男性主播占位图与通用房产文案做了六类包装静帧、关键动效序列与3秒小样，包装台拖动与保存实测可用；smoke 演示导出通过。9秒演示视频导出并完整解码通过；网页拖动保存、刷新恢复与调整进入渲染已实测。本地模型转写测试通过，已过滤完全静音内的识别幻听；专名、数字仍需核对。独立环境验证运行于macOS与Linux；Windows尚未实机验证。演示使用程序人物与测试音，不包含用户原片。
 
 ## 第六轮（design-refresh-preview 本地分支）
 
@@ -44,9 +46,18 @@
 - 金句卡首句在卡片入场后半段（+0.2s）出现，金句音效提前到 +0.1s，与打勾音效仍错开≥0.3s。
 - 回退：tag round6-4fcbafb。
 
+## 第九轮（已合并 main 并推送）
+
+- 轮播边缘柔化：carousel.fade 渐隐遮罩（竖屏24px/横屏40px，CAROUSEL_FADE_MIN=24），竖屏焦点卡 852×700、中心 x450，舞台仍止于 x900。
+- 金句卡入场空白 ≤0.08s（QUOTE.lead=.05/maxBlank=.08/markDelay=.35），首句晚时卡片顺延；去掉 TextPart +0.04 偏移与 end-.8 上限。
+- 人声压低：rules.mjs 新增 DUCK 与 duckGraph，render-episode 改用它；新增 scripts/verify-ducking.mjs（flite 测试人声，仅测试）。ep3/ep3h 全片说话时音效比测试人声最少低 8.9dB；真实导出链路（测试人声原片 8.4–12.4s）每 0.25s 窗口音效残差比人声低 ≥22dB。
+- 检查：episode-lib 新增 lintQuoteAndStage；npm test 新增金句空白、渐隐宽度、画幅自动适配（含旋转元数据与真实 ffprobe）、人声压低四项。
+- 启动流程：SKILL.md 开头先问本地素材；画幅按原片自动判断（orientationOf/chooseAspect/NEAR_SQUARE），smoke 改为不传 --aspect。
+- 回退：旧 main 打 tag pre-refresh-main-7828c48。
+
 ## 第八轮（正式版，design-refresh-preview 本地分支）
 
 - 数字跳动通用规则：rules.mjs 新增 numberOf/COUNT/countWindow/countText，planTiming 给出每镜与每张轮播卡的 countDeadline；CountText 经 CountCtx 取期限；episode-lib 新增 lintCount（check:episode 必跑）；npm test 新增数字跳动与轮播舞台两项。
 - 通勤卡「40分钟内」：原因是预览帧（24.4s）截在跳动中途（1.1s 指数缓出尾巴长，24.4s 显示39），并非没跳完或被镜头切断；改用三次缓出 + 终值硬钳制，24.88s 精确落定为40，比换场（25.55s）早0.67s。
 - 竖屏轮播舞台右缘收到 x900，切换中的侧卡不再扫进平台按钮区；横屏「配套」暗色树林视频换成明亮的 AI 社区公园图（两期同步，已登记审核）。
-- docs/预览/模板画面.png 暂未替换，等推送时再换；未合并 main、未推送。
+- （第九轮已替换 docs/预览/模板画面.png 并推送。）

@@ -66,3 +66,7 @@ export const COUNT:{dur:number;settle:number;min:number};
 export function isCounted(text?:string):boolean;
 export function countWindow(at:number,deadline?:number):{at:number;dur:number;end:number};
 export function countText(text:string,t:number,at:number,deadline?:number):string;
+export const CAROUSEL_FADE_MIN:number;
+export const QUOTE:{lead:number;maxBlank:number;markDelay:number};
+export const DUCK:{threshold:number;ratio:number;attack:number;release:number;makeup:number;limit:number;minMarginDb:number};
+export function duckGraph(fxInputs:string[],duration:number,voice?:string,out?:string):string[];

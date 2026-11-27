@@ -11,7 +11,9 @@ const head='lte(pow((X-W*(.5+.008*sin(T*2)))/(W*.17),2)+pow((Y-H*.3)/(H*.12),2),
 const channel=(skin,shirt,bg)=>`if(${eyes},26,if(${head}+${neck},${skin},if(${body},${shirt},${bg}+Y/H*12)))`;
 const portrait=`geq=r='${channel(205,60,18)}':g='${channel(169,78,28)}':b='${channel(141,100,42)}'`;
 execFileSync('ffmpeg',['-v','error','-y','-f','lavfi','-i',`color=c=black:size=${aspect==='16:9'?'640x360':'360x640'}:rate=15:duration=9`,'-f','lavfi','-i','sine=frequency=440:sample_rate=48000:duration=9','-vf',portrait,'-c:v','libx264','-pix_fmt','yuv420p','-c:a','aac','-shortest',source]);
-execFileSync(process.execPath,[path.join(root,'scripts/create-episode.mjs'),dir,'--source',source,'--aspect',aspect],{stdio:'inherit'});
+// 不传 --aspect：按原片显示方向自动适配，顺带验证自动画幅
+execFileSync(process.execPath,[path.join(root,'scripts/create-episode.mjs'),dir,'--source',source],{stdio:'inherit'});
+if(JSON.parse(await readFile(path.join(dir,'shotPlan.json'),'utf8')).meta.aspect!==aspect)throw Error(`自动画幅判断错误：期望 ${aspect}`);
 const plan=await json(path.join(dir,'shotPlan.json'));
 plan.meta.title='小滕口播 · 本机编辑演示';
 const quote='先看生活品质，再看公共空间，电梯、楼道、物业，最后看维护水平。';

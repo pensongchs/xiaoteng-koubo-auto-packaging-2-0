@@ -2,7 +2,7 @@ import {readFile, stat} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
-import {GEOM,GAP,INNER_GAP,DUR,MAX_SLIDES,TONES,planTiming,sceneLayout,toneShares,motionEvents,samplePresenter,overlaps as boxHit,windowClass,carouselMinGap,COUNT,countWindow,countText,isCounted,textWidth,titleSize,accentSize,isTone} from '../templates/renderer/rules.mjs';
+import {GEOM,GAP,INNER_GAP,DUR,MAX_SLIDES,TONES,planTiming,sceneLayout,toneShares,motionEvents,samplePresenter,overlaps as boxHit,windowClass,carouselMinGap,QUOTE,CAROUSEL_FADE_MIN,COUNT,countWindow,countText,isCounted,textWidth,titleSize,accentSize,isTone} from '../templates/renderer/rules.mjs';
 
 export const root = fileURLToPath(new URL('../', import.meta.url));
 export const json = async file => JSON.parse(await readFile(file, 'utf8'));
@@ -16,10 +16,7 @@ export function mediaInfo(file) {
   const fps=a/b;
   const duration=Number(video.duration || data.format.duration);
   if(!(fps>0&&fps<=120&&duration>0))throw Error('无法确认原片帧率或时长');
-  // 手机竖拍常以横向编码加旋转标记，按显示方向计算宽高。
-  const rotation=Math.abs(Number(video.tags?.rotate ?? video.side_data_list?.find(s=>s.rotation!==undefined)?.rotation ?? 0))%180;
-  const [width,height]=rotation===90?[video.height,video.width]:[video.width,video.height];
-  return {fps,duration,width,height,hasAudio:data.streams.some(s=>s.codec_type==='audio')};
+  return {fps,duration,...orientationOf(video),hasAudio:data.streams.some(s=>s.codec_type==='audio')};
 }
 export function parseSrt(text) {
   const time=s=>{const [h,m,sec]=s.replace(',', '.').split(':').map(Number);return h*3600+m*60+sec;};
@@ -36,8 +33,19 @@ export function parseSrt(text) {
 }
 // 画幅：9:16 竖屏 1080×1920 或 16:9 横屏 1920×1080。未指定时按原片显示方向：竖片竖屏、横片横屏。
 export const ASPECTS={'9:16':[1080,1920],'16:9':[1920,1080]};
+// 显示方向：手机竖拍常以横向编码 + 旋转标记（tags.rotate 或 displaymatrix 的 rotation，可能为 ±90/270），按显示方向计算宽高。
+export function orientationOf(video){
+  const raw=Number(video.tags?.rotate ?? video.side_data_list?.find(s=>s.rotation!==undefined)?.rotation ?? 0);
+  const rotation=((Math.round(raw)%360)+360)%360,swap=rotation===90||rotation===270;
+  const [width,height]=swap?[video.height,video.width]:[video.width,video.height];
+  return {width,height,rotation,orientation:width>height?'landscape':height>width?'portrait':'square'};
+}
+// 画幅自动适配：宽>高 → 16:9 横屏；高>宽 → 9:16 竖屏；长短边比 < NEAR_SQUARE 视为接近正方形，必须由用户确认（--aspect 指定）。
+export const NEAR_SQUARE=1.1;
 export function chooseAspect(requested,info){
   if(requested&&requested!=='auto'){if(!ASPECTS[requested])throw Error('画幅只支持 9:16 或 16:9');return requested;}
+  const ratio=Math.max(info.width,info.height)/Math.max(1,Math.min(info.width,info.height));
+  if(ratio<NEAR_SQUARE){const e=Error(`原片显示尺寸 ${info.width}×${info.height} 接近正方形，无法自动判断横竖屏；请向用户确认后用 --aspect 9:16 或 --aspect 16:9 指定`);e.code='ASPECT_CONFIRM';throw e;}
   return info.width>info.height?'16:9':'9:16';
 }
 // 画幅几何唯一来源：templates/renderer/rules.mjs（GEOM）。这里只做便于检查的摘要。
@@ -237,6 +245,15 @@ export function lintCount(plan,T,errors,warnings,{fps=T.fps||30}={}){
   }
   return list.map(c=>({...c,...countWindow(c.at,c.deadline)}));
 }
+// 金句卡：首句与卡片几乎同时出现（空白≤QUOTE.maxBlank）；轮播舞台内部边缘必须柔和渐隐（≥CAROUSEL_FADE_MIN）。
+export function lintQuoteAndStage(plan,T,errors){
+  for(const s of T.scenes)if(s.mode==='quote'&&s.items.length){const blank=s.items[0]-s.start;if(blank>QUOTE.maxBlank+1e-6)errors.push(`镜头${s.i+1}金句卡进场后${blank.toFixed(2)}秒才出字，空白须≤${QUOTE.maxBlank}秒`);}
+  const g=T.g,c=g.carousel,[x,,w]=c.stage;
+  if(T.scenes.some(s=>s.mode==='carousel')){
+    if(x>0&&c.fade[0]<CAROUSEL_FADE_MIN||x+w<g.W&&c.fade[1]<CAROUSEL_FADE_MIN)errors.push(`轮播舞台在画面内部的边缘渐隐不足${CAROUSEL_FADE_MIN}px，切换时会出现硬裁切边`);
+    if(g.platform.some(z=>boxHit(z,c.stage)))errors.push('轮播舞台进入平台按钮区');
+  }
+}
 export function lintTone(plan,T,errors,warnings){
   for(const [i,s] of (plan.scenes||[]).entries())if(s.tone!==undefined&&!isTone(s.tone))errors.push(`镜头${i+1}色调「${s.tone}」不存在，可选 ${Object.keys(TONES).join('/')}`);
   const shares=toneShares(T),list=Object.entries(shares);if(!list.length)return shares;
@@ -284,6 +301,7 @@ export function lintDesign(ep, {peak=peakOf,blue=blueRatio}={}) {
   lintPresenter(plan,T,errors,warnings);
   lintTone(plan,T,errors,warnings);
   lintCount(plan,T,errors,warnings);
+  lintQuoteAndStage(plan,T,errors);
   const assets=new Map((registry.assets||[]).map(a=>[a.id,a])), byFile=new Map((registry.assets||[]).map(a=>[a.file,a]));
   const used=new Set([...(plan.scenes||[]).flatMap(s=>[s.assetId,...(s.items||[]).map(i=>i.assetId),...(s.slides||[]).map(i=>i.assetId)]),byFile.get(plan.background)?.id].filter(Boolean));
   // 画面充实度与色调（规划阶段）：实景镜头占比、铺底实景是否偏蓝、没有实景的纯文字镜头。

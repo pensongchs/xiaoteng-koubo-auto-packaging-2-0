@@ -11,11 +11,13 @@ for(const folder of ['assets','public/img','public/video','public/audio','out'])
 const font=path.resolve(values.font||path.join(root,'public/fonts/NotoSansSC.ttf'));
 const captions=values.srt?parseSrt(await readFile(values.srt,'utf8')):[];
 const transcript=values.transcript?await readFile(values.transcript,'utf8'):captions.map(c=>c.text).join('\n');
-const aspect=chooseAspect(values.aspect,info);
-const plan={meta:{title:path.basename(dir),duration:info.duration,fps:info.fps,font:'fonts/main.ttf',aspect},scenes:[],captions};
+let aspect;
+try{aspect=chooseAspect(values.aspect,info);}catch(e){if(e.code==='ASPECT_CONFIRM'){console.error(e.message);process.exit(2);}throw e;}
+const auto=!values.aspect||values.aspect==='auto';
+const plan={meta:{title:path.basename(dir),duration:info.duration,fps:info.fps,font:'fonts/main.ttf',aspect,aspectSource:auto?'auto':'manual',orientation:aspect==='16:9'?'landscape':'portrait',sourceSize:[info.width,info.height],sourceRotation:info.rotation},scenes:[],captions};
 await writeFile(path.join(dir,'inputs.local.json'),JSON.stringify({source,assets:{'fonts/main.ttf':font}},null,2)+'\n');
 await writeFile(path.join(dir,'shotPlan.json'),JSON.stringify(plan,null,2)+'\n');
 await writeFile(path.join(dir,'assets/index.json'),'{"version":1,"assets":[]}\n');
 await writeFile(path.join(dir,'文案.md'),transcript+'\n');
 await writeFile(path.join(dir,'素材出场表.md'),'# 本期素材出场表\n\n没有额外要求时，按默认素材规则制作。自摄素材保留在原位置，通过 inputs.local.json 登记路径。\n\n| 素材名称 | 哪句台词或时间点 | 出场方式 | 裁切、声音等要求 |\n|---|---|---|---|\n');
-console.log(`单期已建立：${dir}\n原片只读，${info.duration.toFixed(2)}秒 / ${info.fps.toFixed(3)}fps，画幅 ${aspect}（${aspect==='16:9'?'横屏1920×1080':'竖屏1080×1920'}${values.aspect==='auto'?'，按原片方向自动选择':''}）。${captions.length?'已导入字幕。':'下一步进行本地转写。'}`);
+console.log(`单期已建立：${dir}\n原片只读，${info.duration.toFixed(2)}秒 / ${info.fps.toFixed(3)}fps，画幅 ${aspect}（${aspect==='16:9'?'横屏1920×1080':'竖屏1080×1920'}${auto?`，按原片显示方向 ${info.width}×${info.height}${info.rotation?`（旋转${info.rotation}°）`:''} 自动选择`:'，手动指定'}）。${captions.length?'已导入字幕。':'下一步进行本地转写。'}`);

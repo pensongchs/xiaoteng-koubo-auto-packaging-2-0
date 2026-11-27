@@ -16,7 +16,8 @@
     "render": "node scripts/render-episode.mjs",
     "studio": "node scripts/studio.mjs",
     "smoke": "node scripts/smoke.mjs",
-    "test": "node --experimental-strip-types --test scripts/presenter-timeline.test.mjs scripts/portable.test.mjs"
+    "test": "node --experimental-strip-types --test scripts/presenter-timeline.test.mjs scripts/portable.test.mjs",
+    "verify:ducking": "node scripts/verify-ducking.mjs"
   },
   "engines": {
     "node": ">=22.12.0"

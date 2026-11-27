@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
+import {execFileSync} from 'node:child_process';
 import {parseSrt,logicalPath,validateEpisode,removeSilentCaptions,lintDesign,chooseAspect,LAYOUT_CHECK} from './episode-lib.mjs';
 import {layoutFor,sceneBoxes} from '../templates/renderer/layout.ts';
 import {carouselIndex} from '../templates/renderer/design.ts';
@@ -237,5 +238,63 @@ test('轮播舞台（含切换中的侧卡）不进入平台按钮区、不越�
   for(const a of ['9:16','16:9']){const g=R.geomFor(a),[x,y,w,h]=g.carousel.stage;
     assert.ok(x>=0&&y>=0&&x+w<=g.W&&y+h<=g.H);
     for(const z of g.platform)assert.ok(!R.overlaps(z,g.carousel.stage),`${a} 舞台压到平台区 ${z}`);
-    const c=R.carouselBox(g).card;assert.ok(c[0]-x>=g.carousel.fade[0]&&x+w-(c[0]+c[2])>=g.carousel.fade[1],'焦点卡不被渐隐');}
+    const c=R.carouselBox(g).card;assert.ok(c[0]-x>=g.carousel.fade[0]&&x+w-(c[0]+c[2])>=g.carousel.fade[1],'焦点卡不被渐隐');
+    if(x>0)assert.ok(g.carousel.fade[0]>=R.CAROUSEL_FADE_MIN,`${a} 左缘硬裁切`);if(x+w<g.W)assert.ok(g.carousel.fade[1]>=R.CAROUSEL_FADE_MIN,`${a} 右缘硬裁切`);
+    assert.ok(c[2]/g.W>=.78||a==='16:9','竖屏焦点卡约占画宽80%');}
+});
+
+test('金句卡：首句与卡片几乎同时出现（空白≤0.08s），首句晚时卡片推迟对齐；对错标记晚于文字',async()=>{
+  const R=await import('../templates/renderer/rules.mjs');const {lintQuoteAndStage}=await import('./episode-lib.mjs');
+  for(const lateAt of [0,2.5,4.2])for(const aspect of ['9:16','16:9']){
+    const plan={meta:{aspect,fps:30,duration:12},captions:[],scenes:[{from:0,to:4,kind:'type',pip:'circle',items:[{text:'先想清楚',at:.3}]},{from:4,to:9,kind:'sticker',pip:'hidden',overlay:true,items:[{text:'用来住的',at:4+lateAt},{text:'不是用来赌',at:8}]},{from:9,to:12,kind:'type',pip:'circle',items:[{text:'出手',at:9.3}]}]};
+    const T=R.planTiming(plan),q=T.scenes[1];
+    assert.ok(q.items[0]-q.start<=R.QUOTE.maxBlank+1e-9,`${aspect} 延迟${lateAt} 空白${q.items[0]-q.start}`);
+    assert.ok(q.items[0]>=plan.scenes[1].items[0].at-1e-9||q.items[0]>=q.start,'不早于原文节点');
+    const e=[];lintQuoteAndStage(plan,T,e);assert.deepEqual(e,[]);
+  }
+  assert.ok(R.QUOTE.markDelay>=.3,'对错标记晚于文字出现');
+});
+
+test('画幅自动适配：横屏、竖屏、带旋转元数据（rotate 标记与 displaymatrix）、接近正方形需确认',async()=>{
+  const {orientationOf,chooseAspect,mediaInfo}=await import('./episode-lib.mjs');
+  const pick=v=>chooseAspect('auto',orientationOf(v));
+  assert.equal(pick({width:1920,height:1080}),'16:9');
+  assert.equal(pick({width:1080,height:1920}),'9:16');
+  assert.equal(pick({width:1920,height:1080,tags:{rotate:'90'}}),'9:16','旧式 rotate 标记');
+  assert.equal(pick({width:1920,height:1080,side_data_list:[{side_data_type:'Display Matrix',rotation:-90}]}),'9:16','displaymatrix -90');
+  assert.equal(pick({width:1080,height:1920,side_data_list:[{rotation:270}]}),'16:9');
+  assert.equal(pick({width:1920,height:1080,side_data_list:[{rotation:180}]}),'16:9');
+  assert.throws(()=>pick({width:1080,height:1040}),e=>e.code==='ASPECT_CONFIRM');
+  assert.equal(chooseAspect('16:9',{width:1080,height:1040}),'16:9','用户确认后可手动指定');
+  // 真实文件：ffmpeg 生成横屏、竖屏、横向编码+显示旋转90°三种原片，走 mediaInfo（ffprobe）
+  try{execFileSync('ffmpeg',['-version'],{stdio:'ignore'});}catch{return;}
+  const dir=await mkdtemp(path.join(tmpdir(),'aspect-'));
+  try{
+    const mk=(name,size,rot)=>{const f=path.join(dir,name),raw=path.join(dir,'raw_'+name);
+      execFileSync('ffmpeg',['-v','error','-y','-f','lavfi','-i',`color=c=black:size=${size}:rate=15:duration=1`,'-c:v','libx264','-pix_fmt','yuv420p',rot?raw:f]);
+      if(rot)execFileSync('ffmpeg',['-v','error','-y','-display_rotation',String(rot),'-i',raw,'-c','copy',f]);return f;};
+    assert.equal(chooseAspect('auto',mediaInfo(mk('land.mp4','64x36'))),'16:9');
+    assert.equal(chooseAspect('auto',mediaInfo(mk('port.mp4','36x64'))),'9:16');
+    const rot=mediaInfo(mk('rot.mp4','64x36',90));assert.equal(rot.rotation%180,90);assert.equal(chooseAspect('auto',rot),'9:16');
+  }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('人声压低：同一混音图 duckGraph 下，人声段内音效比人声低 ≥6dB，且比无人声时明显被压低',async()=>{
+  try{execFileSync('ffmpeg',['-version'],{stdio:'ignore'});}catch{return;}
+  const R=await import('../templates/renderer/rules.mjs');const fs=await import('node:fs');
+  const dir=await mkdtemp(path.join(tmpdir(),'duck-'));
+  try{
+    const SR=48000,dur=3;
+    // 测试人声：220Hz 基频按 4Hz 音节起伏（类语音包络），只用于测试；音效：1.2s 处 0.4s 噪声扫过，音量取模板上限 0.35
+    const voice="aevalsrc='0.35*sin(2*PI*220*t)*(0.55+0.45*sin(2*PI*4*t))':s=48000:d=3",fx="anoisesrc=d=0.4:c=pink:a=0.8:r=48000,afade=t=in:d=0.05,afade=t=out:st=0.25:d=0.15";
+    const run=(v,f,name)=>{const out=path.join(dir,name);execFileSync('ffmpeg',['-v','error','-y','-f','lavfi','-i',voice,'-f','lavfi','-i',fx,'-filter_complex',
+      [`[0:a]aformat=channel_layouts=mono,volume=${v}[voice]`,`[1:a]aformat=channel_layouts=mono,volume=${f*.35},adelay=1200:all=1[e0]`,...R.duckGraph(['[e0]'],dur)].join(';'),'-map','[aout]','-f','f32le','-ac','1','-ar',String(SR),out]);
+      const b=fs.readFileSync(out);return new Float32Array(b.buffer,b.byteOffset,b.length/4);};
+    const A=run(1,1,'a'),C=run(1,0,'c'),B=run(0,1,'b');
+    const a=Math.round(1.25*SR),z=Math.round(1.55*SR),rms=f=>{let s=0;for(let i=a;i<z;i++){const x=f(i);s+=x*x;}return Math.sqrt(s/(z-a));};
+    const db=x=>20*Math.log10(Math.max(x,1e-9));
+    const sfxIn=db(rms(i=>A[i]-C[i])),voiceIn=db(rms(i=>C[i])),sfxAlone=db(rms(i=>B[i]));
+    assert.ok(voiceIn-sfxIn>=R.DUCK.minMarginDb,`音效盖过人声：人声${voiceIn.toFixed(1)}dB 音效${sfxIn.toFixed(1)}dB`);
+    assert.ok(sfxAlone-sfxIn>=4,`说话时音效未被压低：${(sfxAlone-sfxIn).toFixed(1)}dB`);
+  }finally{await rm(dir,{recursive:true,force:true});}
 });

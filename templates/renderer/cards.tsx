@@ -5,7 +5,7 @@ import type {Tone} from "./design";
 import {MgDef,numberOf} from "./semantics";
 import {Badge,CountCtx} from "./ornaments";
 import {Mark,ToneCtx,VizArt} from "./mg";
-import {carouselPose} from "./rules.mjs";
+import {QUOTE,carouselPose} from "./rules.mjs";
 import type {CardLayout,Geom,Part,SlideLayout} from "./rules.mjs";
 
 // 大卡片：版式（每块文字/图形/标签的位置与字号）全部来自 rules.mjs，规划检查用同一份版式核对比例、溢出与碰撞。
@@ -202,8 +202,8 @@ export const QuoteBar:React.FC<{
         if(t<item.at)return null;
         const mark=part(layout.parts,"mark"+i),lift={opacity:enter(t,item.at,.3),transform:`translateY(${(1-enter(t,item.at,.55,EASE.back))*20}px)`};
         return <React.Fragment key={i}>
-          {mark&&item.ok!==undefined&&<div style={{...abs(mark.box),...lift}}><Mark t={t} at={item.at+.1} ok={item.ok} size={mark.box[2]}/></div>}
-          <TextPart p={part(layout.parts,"item"+i)} t={t} at={item.at+.04} text={item.text} fill={item.ok===false?INK_TEXT:tone.text} Words={Words} style={lift}/>
+          {mark&&item.ok!==undefined&&<div style={{...abs(mark.box),...lift}}><Mark t={t} at={item.at+QUOTE.markDelay} ok={item.ok} size={mark.box[2]}/></div>}
+          <TextPart p={part(layout.parts,"item"+i)} t={t} at={item.at} text={item.text} fill={item.ok===false?INK_TEXT:tone.text} Words={Words} style={lift}/>
         </React.Fragment>;
       })}
     </GlassShell>
