@@ -46,12 +46,13 @@
 - 金句卡首句在卡片入场后半段（+0.2s）出现，金句音效提前到 +0.1s，与打勾音效仍错开≥0.3s。
 - 回退：tag round6-4fcbafb。
 
-## 第十轮（design-refresh-preview 本地分支，未推送）
+## 第十轮（已合并 main 并推送）
 
 - 包装不复述字幕收紧为通用错误级规则：rules.mjs 新增 ECHO（minRun=4、adjacent=1、dataLabel 白名单）与 longestRun/echoReason/captionsAround/echoIssues；episode-lib lintDesign 改用 echoIssues（替换旧的「≥80%子串」判断）。
 - validateEpisode：卡片文字不再要求逐字摘自原文（允许提炼/升华），改为检查其中数字必须出现在原文；sourceText 仍必须回溯原文。
 - ep3、ep3h 两期 18 处卡片文字改写（金句卡「用来住的」→「回归居住本身」、「不是用来赌」→「别当投机筹码」等），写法与正反例见 SKILL.md「卡片文字怎么写」。
 - 对照卡默认角标「以前/现在」（COMPARE_LABELS）也纳入检查，两期对照卡角标改为 items[].label「旧思路/新思路」。
+- docs/预览/模板画面.png 换成第十轮最终画面（卡片「时间成本」）。
 - smoke 演示方案的卡片文字同步改写；npm test 新增复述规则测试与「数字不能编造」断言，共 31 项。
 
 ## 第九轮（已合并 main 并推送）
