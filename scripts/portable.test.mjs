@@ -24,6 +24,10 @@ test('导出阻止缩短原片和编造原文',()=>{
  validateEpisode(ep,info,'先看生活品质');
  assert.throws(()=>validateEpisode(ep,{...info,duration:12},'先看生活品质'),/完整原片/);
  assert.throws(()=>validateEpisode(ep,info,'其他内容'),/原文/);
+ // 卡片文字可以提炼换说法，但出处 sourceText 必须回溯原文，数字不能编造
+ const card=t=>({plan:{...ep.plan,scenes:[{from:1,to:3,kind:'type',sourceText:'先看生活品质',pip:'circle',items:[{text:t,at:1.5,sourceText:'生活品质'}]}]},registry:{assets:[]}});
+ validateEpisode(card('住得舒心'),info,'先看生活品质');
+ assert.throws(()=>validateEpisode(card('品质提升30%'),info,'先看生活品质'),/编造数据/);
 });
 test('实际静音中的识别幻听不进入字幕，语音时间不前移',()=>{
  const cues=[{start:1,end:2,text:'生活品质'},{start:4.8,end:6,text:'幻听文字'},{start:7,end:8,text:'公共空间'}];
@@ -41,11 +45,11 @@ test('本地服务按范围只读登记文件，不暴露目录',async()=>{
  }finally{await media.close();await rm(dir,{recursive:true,force:true});}
 });
 test('设计检查：字幕无标点带重点词，包装不复述字幕，不堆字、不压脸、不引导关注',()=>{
- const base=()=>({plan:{meta:{duration:10,fps:30},captions:[{start:0,end:3,text:'先看生活品质',key:'生活品质'}],scenes:[{from:0,to:3,kind:'type',title:'生活',sourceText:'先看生活品质',pip:'circle',items:[{text:'品质',at:1,sourceText:'品质'}]}]},registry:{assets:[]}});
+ const base=()=>({plan:{meta:{duration:10,fps:30},captions:[{start:0,end:3,text:'先看生活品质',key:'生活品质'}],scenes:[{from:0,to:3,kind:'type',title:'安居底线',sourceText:'先看生活品质',pip:'circle',items:[{text:'住得舒心',at:1,sourceText:'品质'}]}]},registry:{assets:[]}});
  assert.deepEqual(lintDesign(base()).errors,[]);
  const punct=base();punct.plan.captions[0].text='先看，生活品质';assert.match(lintDesign(punct).errors.join(),/标点/);
  const nokey=base();delete nokey.plan.captions[0].key;assert.match(lintDesign(nokey).errors.join(),/重点词/);
- const dup=base();dup.plan.scenes[0].items[0].text='先看生活品质';assert.match(lintDesign(dup).errors.join(),/重复/);
+ const dup=base();dup.plan.scenes[0].items[0].text='先看生活品质';assert.match(lintDesign(dup).errors.join(),/复述字幕/);
  const crowd=base();crowd.plan.scenes[0].items=['生活品质很重要','公共空间也重要','维护水平看细节'].map((text,i)=>({text,at:i,sourceText:text}));assert.match(lintDesign(crowd).errors.join(),/超过20字/);
  const face=base();Object.assign(face.plan.scenes[0],{overlay:true,placement:{x:0,y:-500,scale:1}});assert.match(lintDesign(face).errors.join(),/人脸/);
  const cta=base();cta.plan.scenes[0].title='记得关注';assert.match(lintDesign(cta).errors.join(),/关注点赞/);
@@ -84,7 +88,7 @@ test('两种画幅：检查用常量与渲染排版一致，图文占用框都�
  }
 });
 test('横屏设计检查：真人包装避脸框按横屏计算',()=>{
- const ep={plan:{meta:{duration:10,fps:30,aspect:'16:9'},captions:[{start:0,end:3,text:'先看生活品质',key:'品质'}],scenes:[{from:0,to:3,kind:'sticker',overlay:true,sourceText:'先看生活品质',pip:'hidden',items:[{text:'品质',at:1,sourceText:'品质'}]}]},registry:{assets:[]}};
+ const ep={plan:{meta:{duration:10,fps:30,aspect:'16:9'},captions:[{start:0,end:3,text:'先看生活品质',key:'品质'}],scenes:[{from:0,to:3,kind:'sticker',overlay:true,sourceText:'先看生活品质',pip:'hidden',items:[{text:'住得舒心',at:1,sourceText:'品质'}]}]},registry:{assets:[]}};
  assert.deepEqual(lintDesign(ep).errors,[]);
  ep.plan.scenes[0].placement={x:700,y:-400,scale:1};assert.match(lintDesign(ep).errors.join(),/人脸/);
 });
@@ -107,7 +111,7 @@ test('语义：否定语境不配图标，MG 按原文自动选用',()=>{
  assert.ok(mgFor({kind:'compare',items:[{text:'看涨幅',sourceText:'以前买房看涨幅'},{text:'看居住',sourceText:'现在买房看居住'}]}).balance);
 });
 test('实景槽位与充实度检查：每镜列出实景位置，实景不足、铺底偏蓝在规划阶段报出',()=>{
- const plan={meta:{duration:10,fps:30},captions:[{start:0,end:3,text:'先看生活品质',key:'品质'}],scenes:[{from:0,to:3,kind:'type',title:'品质',sourceText:'先看生活品质',pip:'circle',items:[{text:'品质',at:1,sourceText:'品质'}]},{from:3,to:6,kind:'cards',sourceText:'第一看通勤',pip:'rect',items:[{text:'通勤',at:3.5,sourceText:'第一看通勤'}]},{from:6,to:9,kind:'focus',sourceText:'楼道和电梯',pip:'rect',items:[]}]};
+ const plan={meta:{duration:10,fps:30},captions:[{start:0,end:3,text:'先看生活品质',key:'品质'}],scenes:[{from:0,to:3,kind:'type',title:'安居底线',sourceText:'先看生活品质',pip:'circle',items:[{text:'住得舒心',at:1,sourceText:'品质'}]},{from:3,to:6,kind:'cards',sourceText:'第一看通勤',pip:'rect',items:[{text:'通勤',at:3.5,sourceText:'第一看通勤'}]},{from:6,to:9,kind:'focus',sourceText:'楼道和电梯',pip:'rect',items:[]}]};
  const slots=slotsFor(plan);assert.deepEqual(slots.map(s=>s.slot.slice(0,4)),['铺底实景','数据大卡','轮播/大','媒体大卡']);assert.ok(slots.every(s=>!s.filled));
  const ep={plan,registry:{assets:[{id:'bg',file:'img/bg.jpg',review:{foreigners:false,rmb:false,flags:false,religious:false,textInImage:false}}]},assetPaths:new Map([['img/bg.jpg','/x.jpg']])};
  assert.match(lintDesign(ep).warnings.join(),/实景镜头只占0%/);assert.match(lintDesign(ep).warnings.join(),/铺底实景/);
@@ -297,4 +301,34 @@ test('人声压低：同一混音图 duckGraph 下，人声段内音效比人声
     assert.ok(voiceIn-sfxIn>=R.DUCK.minMarginDb,`音效盖过人声：人声${voiceIn.toFixed(1)}dB 音效${sfxIn.toFixed(1)}dB`);
     assert.ok(sfxAlone-sfxIn>=4,`说话时音效未被压低：${(sfxAlone-sfxIn).toFixed(1)}dB`);
   }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('包装不复述字幕：连续≥ECHO.minRun字相同或整体是字幕子串即报错，含前后相邻一句；纯数据标签白名单',async()=>{
+  const R=await import('../templates/renderer/rules.mjs');
+  assert.equal(R.ECHO.minRun,4);
+  assert.match(R.echoReason('用来住的','房子是用来住的'),/子串/,'金句卡复述原句');
+  assert.match(R.echoReason('通勤','第一看通勤'),/子串/,'短关键词照抄也算');
+  assert.match(R.echoReason('看出物业好坏','最能看出物业水平'),/连续4字/);
+  assert.equal(R.echoReason('物业好坏','最能看出物业水平'),null,'只有2字相同不算');
+  assert.equal(R.echoReason('服务成色','最能看出物业水平'),null);
+  assert.equal(R.echoReason('房子，是用来住','房子是 用来住的！'),'整体是字幕的子串','去掉空格标点后比较');
+  for(const d of ['40分钟内','三成','120㎡','约3万','5号线'])assert.equal(R.echoReason(d,`通勤控制在${d}`),null,`${d} 是纯数据标签`);
+  assert.match(R.echoReason('准备三成','首付至少准备三成'),/子串/,'数据带其他字不在白名单');
+  // 时间窗口：显示期间的字幕 + 前后各一句，隔两句不算
+  const captions=[{start:0,end:2,text:'买房之前先想清楚'},{start:2,end:4,text:'首付至少准备三成'},{start:4,end:6,text:'第一看通勤'},{start:6,end:8,text:'房子是用来住的'}];
+  const plan=t=>({captions,scenes:[{from:4,to:6,kind:'sticker',items:[{text:t,at:4.2}]}]});
+  assert.equal(R.echoIssues(plan('时间成本')).length,0);
+  assert.equal(R.echoIssues(plan('至少准备')).length,1,'前一句');
+  assert.equal(R.echoIssues(plan('用来住的')).length,1,'后一句');
+  assert.equal(R.echoIssues(plan('先想清楚')).length,0,'隔两句不查');
+  const slides={captions,scenes:[{from:4,to:6,kind:'band',title:'眼见为实',items:[],slides:[{text:'通勤',at:4.5},{text:'40分钟内',at:5}]}]};
+  assert.deepEqual(R.echoIssues(slides).map(e=>e.where),['轮播第1张']);
+  // 对照卡默认角标「以前/现在」也算卡片文字；字幕说了就要用 items[i].label 换说法
+  const cmp=lab=>({captions:[{start:0,end:2,text:'以前买房看涨幅'},{start:2,end:4,text:'现在买房看居住'}],scenes:[{from:0,to:4,kind:'compare',title:'逻辑变了',items:[{text:'博升值',at:.2,label:lab?.[0]},{text:'住得舒心',at:2.2,label:lab?.[1]}]}]});
+  assert.deepEqual(R.echoIssues(cmp()).map(e=>e.text),R.COMPARE_LABELS);
+  assert.equal(R.echoIssues(cmp(['旧思路','新思路'])).length,0);
+  // check:episode 同一函数
+  const ep={plan:{meta:{duration:8,fps:30},captions:captions.map(c=>({...c,key:c.text.slice(-2)})),scenes:[{from:6,to:8,kind:'sticker',sourceText:'房子是用来住的',pip:'hidden',overlay:true,items:[{text:'用来住的',at:6.2,sourceText:'房子是用来住的'}]}]},registry:{assets:[]}};
+  assert.match(lintDesign(ep).errors.join(),/复述字幕「房子是用来住的」/);
+  ep.plan.scenes[0].items[0].text='回归居住本身';assert.doesNotMatch(lintDesign(ep).errors.join(),/复述/);
 });

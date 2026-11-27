@@ -133,11 +133,13 @@ function dataLayout(g,items){
   });
   return {mode:'data',box:g.hero,refH:H,pad,padY,parts};
 }
+// 对照卡两块的默认角标；角标也是卡片文字，同样受「不复述字幕」约束，字幕里说了「以前/现在」就用 items[i].label 换成别的说法（如 旧思路/新思路）。
+export const COMPARE_LABELS=['以前','现在'];
 function compareLayout(g,a,b,marks){
   const [,,W,H]=g.hero,pad=padOf(W),padY=padOf(H),row=g.compareDir==='row',iw=W-2*pad,ih=H-2*padY;
   const fw=row?Math.floor((iw-GAP)/2):iw,fh=row?ih:Math.floor((ih-GAP)/2);
   const faces=[[pad,padY,fw,fh],[row?pad+fw+GAP:pad,row?padY:padY+fh+GAP,fw,fh]],parts=[];
-  [[a,'title',.25,'以前'],[b,'big',0,'现在']].forEach(([it,role,pick,label],i)=>{
+  [[a,'title',.25,COMPARE_LABELS[0]],[b,'big',0,COMPARE_LABELS[1]]].forEach(([it,role,pick,label],i)=>{
     if(!it)return;const [fx,fy]=faces[i],fp=padOf(fw),fpy=padOf(fh);
     parts.push({id:'face'+i,kind:'face',box:faces[i]});
     const lf=fitType('label',it.label||label,H,fw/2,g.minFont,.3),chip=[fx+fp,fy+fpy,Math.ceil(lf.width+lf.size*1.4),Math.round(lf.size*1.7)];
@@ -403,4 +405,50 @@ export function motionEvents(timing){
     });
   }
   return ev.sort((a,b)=>a.t-b.t);
+}
+
+// ── 包装不复述字幕（通用、错误级）──────────────────────────────
+// 卡片/MG 上的文字（title、accent、子项、summary、轮播 slides）与它显示期间的字幕、以及前后各 ECHO.adjacent 句相比：
+// 去掉空格和标点后，有连续 ≥ ECHO.minRun 个相同字，或卡片文字整体就是字幕的子串，都判为复述。
+// 卡片文字应补充或升华字幕（提炼观点词、换个角度、给出结论），不照抄原句。
+// 白名单 ECHO.dataLabel：纯「数字 + 单位」的数据标签（如 40分钟内、三成、120㎡）。理由：数字是事实，换说法会改变或模糊事实；
+// 卡片把关键数据单独放大正是为了让观众记住准确数值，属于强调而不是复述。只允许纯数据，带其他字（如「准备三成」）不在白名单内。
+export const ECHO={
+  minRun:4,
+  adjacent:1,
+  dataLabel:/^[约近超仅]?[\d零一二两三四五六七八九十百千万半.]+(?:%|％|成|折|倍|万|亿|元|分钟|小时|天|个月|月|年|平米|平|㎡|米|公里|站|号线|层|室|厅|套|户)?(?:内|以内|以上|以下|左右|起)?$/,
+};
+const echoNorm=t=>String(t||'').replace(/[\s\p{P}\p{S}]/gu,'');
+// 最长公共连续子串长度
+export function longestRun(a,b){
+  a=echoNorm(a);b=echoNorm(b);let best=0;const prev=new Array(b.length+1).fill(0);
+  for(let i=1;i<=a.length;i++){let diag=0;for(let j=1;j<=b.length;j++){const tmp=prev[j];prev[j]=a[i-1]===b[j-1]?diag+1:0;if(prev[j]>best)best=prev[j];diag=tmp;}}
+  return best;
+}
+export const isDataLabel=t=>ECHO.dataLabel.test(echoNorm(t));
+// 同一文字与一句字幕是否构成复述；返回原因或 null
+export function echoReason(text,caption){
+  const a=echoNorm(text),b=echoNorm(caption);if(!a||!b||isDataLabel(a))return null;
+  if(b.includes(a))return `整体是字幕的子串`;
+  const run=longestRun(a,b);if(run>=ECHO.minRun)return `与字幕连续${run}字相同`;
+  return null;
+}
+// 显示窗口 [from,to] 内的字幕，加前后各 adjacent 句
+export function captionsAround(captions,from,to,adjacent=ECHO.adjacent){
+  const idx=(captions||[]).map((c,i)=>c.end>from&&c.start<to?i:-1).filter(i=>i>=0);
+  if(!idx.length){const after=(captions||[]).findIndex(c=>c.start>=to);const i=after<0?captions.length:after;idx.push(i-1,i);}
+  const lo=Math.max(0,Math.min(...idx)-adjacent),hi=Math.min(captions.length-1,Math.max(...idx)+adjacent);
+  return captions.slice(lo,hi+1);
+}
+// 全片扫描：每段卡片文字 × 周边字幕
+export function echoIssues(plan){
+  const out=[],caps=plan.captions||[];
+  for(const [i,s] of (plan.scenes||[]).entries()){
+    const texts=[['标题',s.title,s.from],['重点',s.accent,s.from],...(s.items||[]).map((x,k)=>[`子项${k+1}`,x.text,x.at??s.from]),...(s.items||[]).map((x,k)=>[`子项${k+1}角标`,x.label||(s.kind==='compare'?COMPARE_LABELS[k]:undefined),x.at??s.from]),...(s.summary?[['结论',s.summary.text,s.summary.at??s.from]]:[]),...(s.slides||[]).map((x,k)=>[`轮播第${k+1}张`,x.text,x.at??s.from])];
+    for(const [where,text,from] of texts){
+      if(!text)continue;
+      for(const c of captionsAround(caps,from,s.to)){const why=echoReason(text,c.text);if(why){out.push({scene:i,where,text,caption:c.text,why});break;}}
+    }
+  }
+  return out;
 }

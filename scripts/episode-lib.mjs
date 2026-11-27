@@ -2,7 +2,7 @@ import {readFile, stat} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
-import {GEOM,GAP,INNER_GAP,DUR,MAX_SLIDES,TONES,planTiming,sceneLayout,toneShares,motionEvents,samplePresenter,overlaps as boxHit,windowClass,carouselMinGap,QUOTE,CAROUSEL_FADE_MIN,COUNT,countWindow,countText,isCounted,textWidth,titleSize,accentSize,isTone} from '../templates/renderer/rules.mjs';
+import {GEOM,GAP,INNER_GAP,DUR,MAX_SLIDES,TONES,planTiming,sceneLayout,toneShares,motionEvents,samplePresenter,overlaps as boxHit,windowClass,carouselMinGap,QUOTE,CAROUSEL_FADE_MIN,COUNT,countWindow,countText,isCounted,textWidth,titleSize,accentSize,isTone,echoIssues} from '../templates/renderer/rules.mjs';
 
 export const root = fileURLToPath(new URL('../', import.meta.url));
 export const json = async file => JSON.parse(await readFile(file, 'utf8'));
@@ -88,6 +88,7 @@ export function validateEpisode(ep, info, transcript) {
   if(!Array.isArray(plan.captions)||!plan.captions.length)fail('请先转写或导入真实时间码字幕');
   if(!normalize(transcript))fail('缺少完整口播文案');
   const body=normalize(transcript), quote=(text,label)=>{if(!text||!body.includes(normalize(text)))fail(`${label}无法回溯完整原文：${text||'空'}`);};
+  const facts=(text,label)=>{if(!text)fail(`${label}为空`);for(const d of String(text).match(/\d+(?:\.\d+)?/g)||[])if(!body.includes(d))fail(`${label}「${text}」里的数字 ${d} 不在原文里，不能编造数据`);};
   let last=-1;
   for(const cue of plan.captions){if(!(cue.start>=last&&cue.end>cue.start&&cue.end<=duration+.05))fail('字幕越界或重叠');last=cue.end;quote(cue.text,'字幕');}
   const assets=new Map(registry.assets.map(a=>[a.id,a]));
@@ -99,13 +100,14 @@ export function validateEpisode(ep, info, transcript) {
     quote(s.sourceText,'镜头原文');
     if(s.placement&&!([s.placement.x,s.placement.y,s.placement.scale].every(Number.isFinite)&&s.placement.scale>=.5&&s.placement.scale<=1.2))fail('图文位置或缩放值不合法');
     if(s.presenter&&![s.presenter.x,s.presenter.y].every(Number.isFinite))fail('人物窗位置不合法');
-    for(const key of ['title','accent'])if(s[key])quote(s[key],key);
+    // 卡片文字可提炼或换说法，不要求逐字摘自原文；但其中的数字必须出现在原文里（不编造数据），出处由 sourceText 回溯。
+    for(const key of ['title','accent'])if(s[key])facts(s[key],key);
     if(!Array.isArray(s.items)||s.items.length>3)fail('每个镜头最多三个子项');
     if(s.kind==='compare'&&s.items.length!==2)fail('对照镜头需要两个子项');
     if(['band','focus'].includes(s.kind)&&!s.image)fail('素材镜头需要背景图；视频可另配一张代表图');
     if(s.kind==='cards'&&s.items.some(item=>!item.image))fail('实景卡片需要图片');
     for(const n of [s,...s.items,...(s.summary?[s.summary]:[])]) {
-      if(n!==s){quote(n.text,'重点文字');quote(n.sourceText,'子项原文');if(!(Number.isFinite(n.at)&&n.at>=s.from&&n.at<s.to))fail('子项出场时间必须位于镜头内');}
+      if(n!==s){facts(n.text,'重点文字');quote(n.sourceText,'子项原文');if(!(Number.isFinite(n.at)&&n.at>=s.from&&n.at<s.to))fail('子项出场时间必须位于镜头内');}
       if(n.image||n.video) {
         const a=assets.get(n.assetId);
         if(!a||a.file!==n.image||(n.video&&a.videoFile!==n.video))fail(`素材登记与镜头引用不一致：${n.assetId}`);
@@ -286,15 +288,9 @@ export function lintDesign(ep, {peak=peakOf,blue=blueRatio}={}) {
     if(total>20)errors.push(`${label}一屏文字${total}字，超过20字；删减到关键词`);
     for(const text of texts){if(n(text).length>10)errors.push(`${label}「${text}」过长，组件文字不超过10字`);else if(n(text).length>8)warnings.push(`${label}「${text}」偏长，建议8字以内`);}
     for(const text of texts)if(CTA.test(text))errors.push(`${label}「${text}」是引导关注点赞类文字，包装里不放`);
-    for(const x of [{text:s.title,at:s.from},{text:s.accent,at:s.from},...nodes]) {
-      if(!x.text)continue;
-      for(const c of plan.captions||[]) {
-        if(c.end<=x.at||c.start>=s.to)continue;
-        const a=n(x.text),b=n(c.text);
-        if(b.includes(a)&&a.length/b.length>=.8)errors.push(`${label}「${x.text}」与同屏字幕「${c.text}」重复；包装只摘关键词`);
-      }
-    }
   }
+  // 包装不复述字幕（rules.mjs echoIssues，阈值 ECHO.minRun，数据标签白名单 ECHO.dataLabel）
+  for(const e of echoIssues(plan))errors.push(`镜头${e.scene+1}${e.where}「${e.text}」复述字幕「${e.caption}」（${e.why}）；卡片文字要补充或升华字幕：提炼观点词、换角度或给结论，不照抄原句`);
   // 动画全程碰撞、字号比例、人物窗规则、色彩多样性（规则与渲染共用 rules.mjs）
   const T=planTiming(plan);
   lintLayout(plan,T,errors,warnings);
