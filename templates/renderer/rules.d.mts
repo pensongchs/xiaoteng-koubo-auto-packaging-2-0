@@ -5,7 +5,7 @@ export type WindowState={kind:WindowKind;box:number[];opacity:number;reason?:str
 export type WindowChange={at:number;start:number;end:number;from:WindowState;to:WindowState;morph:boolean};
 export type ToneName="gold"|"ice"|"teal"|"ember"|"violet";
 export type Tone={name:ToneName;zh:string;a:string;hi:string;deep:string;glow:[number,number,number];text:string;card:[string,string,string]};
-export type Carousel={w:number;h:number;side:number;rot:number;persp:number;step:number;stage:Box;cx:number;fade:number};
+export type Carousel={w:number;h:number;side:number;rot:number;persp:number;step:number;stage:Box;cx:number;fade:[number,number]};
 export type Geom={aspect:"9:16"|"16:9";W:number;H:number;fontScale:number;typeScale:number;heading:{x:number;y:number;w:number};
   dock:{circle:[number,number,number,number,number];rect:[number,number,number,number,number]};platform:Box[];faceBox:Box;safe:Box;
   subtitle:{x:number;y:number;width:number;h:number;font:number;maxChars:number};overlayBox:Box;hero:Box;carousel:Carousel;
@@ -16,7 +16,7 @@ export type CardLayout={mode:string;box:Box;refH:number;pad:number;padY:number;p
 export type SlideLayout={w:number;h:number;pad:number;padY:number;refH:number;parts:Part[]};
 export type Relay={style:"push"|"depth";at:number};
 export type SlideT={text?:string;image?:string;video?:string;videoStart?:number;crop?:string;at:number;sourceText?:string;label?:string;itemIndex?:number};
-export type SceneTiming={i:number;scene:any;mode:"quote"|"data"|"compare"|"carousel"|"tunnel"|"media";marks?:boolean[];state:WindowState;relayIn?:Relay;relayOut?:Relay;start:number;end:number;items:number[];slides:SlideT[];tone:ToneName|"duo";slideTones:ToneName[];env:{name:string;box:Box;static:Box}[]};
+export type SceneTiming={i:number;scene:any;mode:"quote"|"data"|"compare"|"carousel"|"tunnel"|"media";marks?:boolean[];state:WindowState;relayIn?:Relay;relayOut?:Relay;start:number;end:number;items:number[];slides:SlideT[];tone:ToneName|"duo";slideTones:ToneName[];countDeadline:number;env:{name:string;box:Box;static:Box}[]};
 export type Timing={g:Geom;changes:WindowChange[];scenes:SceneTiming[];canvas:[number,number];fps:number;HALF:number};
 export type MotionEvent={t:number;type:string;label:string};
 export const GAP:number,INNER_GAP:number,DEPTH:number,MAX_SLIDES:number;
@@ -60,3 +60,9 @@ export function negative(t?:string):boolean;
 export function marksOf(scene:any):boolean[]|undefined;
 export function motionEvents(timing:Timing):MotionEvent[];
 export function isTone(t?:string):boolean;
+
+export function numberOf(text:string):{start:number;len:number;value:number;decimals:number;ratio?:number;chinese?:boolean}|undefined;
+export const COUNT:{dur:number;settle:number;min:number};
+export function isCounted(text?:string):boolean;
+export function countWindow(at:number,deadline?:number):{at:number;dur:number;end:number};
+export function countText(text:string,t:number,at:number,deadline?:number):string;

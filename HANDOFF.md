@@ -43,3 +43,10 @@
 - 轮播改用独立舞台 `carousel.stage/cx`（rules.mjs）：竖屏焦点卡 864×700（画宽80%，避开右侧平台区）；横屏舞台放宽到 1508px、侧卡缩放 .84、倾角12°、压暗14%。碰撞包络按焦点卡+侧卡透视投影的可见范围计算。
 - 金句卡首句在卡片入场后半段（+0.2s）出现，金句音效提前到 +0.1s，与打勾音效仍错开≥0.3s。
 - 回退：tag round6-4fcbafb。
+
+## 第八轮（正式版，design-refresh-preview 本地分支）
+
+- 数字跳动通用规则：rules.mjs 新增 numberOf/COUNT/countWindow/countText，planTiming 给出每镜与每张轮播卡的 countDeadline；CountText 经 CountCtx 取期限；episode-lib 新增 lintCount（check:episode 必跑）；npm test 新增数字跳动与轮播舞台两项。
+- 通勤卡「40分钟内」：原因是预览帧（24.4s）截在跳动中途（1.1s 指数缓出尾巴长，24.4s 显示39），并非没跳完或被镜头切断；改用三次缓出 + 终值硬钳制，24.88s 精确落定为40，比换场（25.55s）早0.67s。
+- 竖屏轮播舞台右缘收到 x900，切换中的侧卡不再扫进平台按钮区；横屏「配套」暗色树林视频换成明亮的 AI 社区公园图（两期同步，已登记审核）。
+- docs/预览/模板画面.png 暂未替换，等推送时再换；未合并 main、未推送。

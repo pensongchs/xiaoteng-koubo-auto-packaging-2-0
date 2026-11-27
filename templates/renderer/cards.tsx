@@ -3,13 +3,13 @@ import {interpolate} from "remotion";
 import {C,CLAMP,DUR,EASE,INK_TEXT,R,SMOOTH,carouselIndex,enter,mix,rgba,toneOf,toneSurface} from "./design";
 import type {Tone} from "./design";
 import {MgDef,numberOf} from "./semantics";
-import {Badge} from "./ornaments";
+import {Badge,CountCtx} from "./ornaments";
 import {Mark,ToneCtx,VizArt} from "./mg";
 import {carouselPose} from "./rules.mjs";
 import type {CardLayout,Geom,Part,SlideLayout} from "./rules.mjs";
 
 // 大卡片：版式（每块文字/图形/标签的位置与字号）全部来自 rules.mjs，规划检查用同一份版式核对比例、溢出与碰撞。
-export type Slide={text?:string;image?:string;video?:string;videoStart?:number;crop?:string;at:number;sourceText?:string;label?:string};
+export type Slide={countDeadline?:number;text?:string;image?:string;video?:string;videoStart?:number;crop?:string;at:number;sourceText?:string;label?:string};
 export {carouselIndex};
 export type MediaFn=React.FC<{image?:string;video?:string;from:number;videoStart?:number;t:number;crop?:string;scale?:number;dy?:number}>;
 type WordsFn=React.FC<{text:string;t:number;at:number;fill?:string}>;
@@ -132,7 +132,7 @@ const SlideFace:React.FC<{slide:Slide;lay:SlideLayout;tone:Tone;t:number;at:numb
     <PhotoWell Media={Media} slide={slide} from={from} t={t} at={at} dim={active?0:.35} style={{inset:0}}/>
     <div style={{position:"absolute",inset:0,background:"linear-gradient(180deg,rgba(14,11,8,.1),transparent 34%,rgba(14,11,8,.82))"}}/>
     <div style={{position:"absolute",left:badge.box[0],top:badge.box[1]}}><Badge n={i+1} t={t} at={at} size={badge.box[2]} tone={tone}/></div>
-    <TextPart p={part(lay.parts,"text")} t={t} at={at+.08} text={slide.text} fill={active?tone.text:INK_TEXT} Words={Words}/>
+    <CountCtx.Provider value={slide.countDeadline??Infinity}><TextPart p={part(lay.parts,"text")} t={t} at={at+.08} text={slide.text} fill={active?tone.text:INK_TEXT} Words={Words}/></CountCtx.Provider>
     {active&&<VizMod def={def} t={t} at={at+.25} box={part(lay.parts,"viz")?.box} text={slide.text}/>}
   </ToneCtx.Provider>;
 };
@@ -146,7 +146,7 @@ export const ImageCarousel:React.FC<{
   const c=L.carousel,[x,y,w,h]=c.stage,{w:cw,h:ch}=c;
   const ats=slides.map(s=>s.at),k=carouselIndex(ats,t,DUR.carousel),cx=c.cx-x,cy=h/2;
   const vis=slides.map((d,i)=>({d,i,pos:i-k})).filter(v=>Math.abs(v.pos)<1.95).sort((a,b)=>Math.abs(b.pos)-Math.abs(a.pos));
-  const enterAt=slides[0]?.at??from,fade=`linear-gradient(90deg,transparent 0,#000 ${c.fade}px,#000 calc(100% - ${c.fade}px),transparent 100%)`;
+  const enterAt=slides[0]?.at??from,fade=`linear-gradient(90deg,transparent 0,#000 ${c.fade[0]}px,#000 calc(100% - ${c.fade[1]}px),transparent 100%)`;
   return <div data-layout="carousel" style={{position:"absolute",left:x,top:y,width:w,height:h,overflow:"hidden",WebkitMaskImage:fade,maskImage:fade,perspective:c.persp,perspectiveOrigin:`${cx}px 50%`}}>
     {vis.map(({d,i,pos})=>{
       const p=carouselPose(c,pos,c.step),a=Math.abs(pos),o=enter(t,enterAt,.4)*p.opacity;
@@ -185,7 +185,7 @@ export const DepthTunnel:React.FC<{
       })}
       <div style={{position:"absolute",inset:0,background:"linear-gradient(180deg,rgba(14,11,8,.1),transparent 34%,rgba(14,11,8,.82))"}}/>
       <div style={{position:"absolute",left:badge.box[0],top:badge.box[1],opacity:textOp}}><Badge n={cur+1} t={t} at={d.at} size={badge.box[2]} tone={tone}/></div>
-      <div style={{opacity:textOp}}><TextPart p={part(lay.parts,"text")} t={t} at={d.at+.08} text={d.text} fill={tone.text} Words={Words}/></div>
+      <div style={{opacity:textOp}}><CountCtx.Provider value={d.countDeadline??Infinity}><TextPart p={part(lay.parts,"text")} t={t} at={d.at+.08} text={d.text} fill={tone.text} Words={Words}/></CountCtx.Provider></div>
       <div style={{opacity:textOp}}><VizMod def={defFor?.(d)} t={t} at={d.at+.25} box={part(lay.parts,"viz")?.box} text={d.text}/></div>
     </GlassShell>
   </div>;

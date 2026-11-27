@@ -208,3 +208,34 @@ test('人物窗：片头直接以目标状态开场、片尾不起新缩放，15
   const first=T.changes[0];assert.ok(first.end<=0,'片头第一镜应直接开场');
   for(let t=0;t<9;t+=1/15){const a=R.samplePresenter(T.changes,t,T.canvas),b=R.samplePresenter(T.changes,t+1/15,T.canvas);assert.ok(Math.abs(a.opacity-b.opacity)<=.4,`透明度跳变 ${t}`);}
 });
+
+test('数字跳动：退场前0.3s落定、之后每帧精确等于原文、绝不超过终值；可用时间不足直接显示终值',async()=>{
+  const R=await import('../templates/renderer/rules.mjs');const {lintCount}=await import('./episode-lib.mjs');
+  for(const [text,target] of [['40分钟内','40'],['首付3.5成','3.5'],['涨了120%','120'],['准备三成','三成']]){
+    for(const deadline of [Infinity,3.2,1.0,0.5]){
+      const at=0,w=R.countWindow(at,deadline);
+      assert.ok(w.end<=Math.max(at,deadline-R.COUNT.settle)+1e-9);
+      let prev=-1;
+      for(let t=0;t<=Math.min(deadline,3);t+=1/30){
+        const s=R.countText(text,t,at,deadline);
+        if(t>=w.end)assert.equal(s,text,`${text} ${deadline} ${t}`);
+        const n=R.numberOf(s);if(n&&!n.chinese){assert.ok(n.value<=Number(target)+1e-9);assert.ok(n.value>=prev-1e-9);prev=n.value;}
+      }
+      if(Number.isFinite(deadline))assert.equal(R.countText(text,Math.max(at,deadline-R.COUNT.settle),at,deadline),text,'退场前0.3s必须已是终值');
+    }
+  }
+  assert.equal(R.countText('40分钟内',.2,0,.6),'40分钟内','可用时间不足时直接终值');
+  // 分镜数据检查：轮播最后一张数字离换场太近要报错；正常期限不报错
+  const plan={meta:{aspect:'9:16',fps:30,duration:12},captions:[],scenes:[{from:0,to:6,kind:'type',pip:'circle',items:[{text:'准备3成',at:.5,sourceText:'准备3成'}]},{from:6,to:12,kind:'band',pip:'circle',items:[],slides:[{image:'a.jpg',text:'走一走',at:6.4},{image:'b.jpg',text:'40分钟内',at:11.4}]}]};
+  const T=R.planTiming(plan),e1=[],w1=[];lintCount(plan,T,e1,w1);
+  assert.ok(e1.some(x=>x.includes('40分钟内')),'临近退场的数字应报错');
+  assert.ok(!e1.some(x=>x.includes('准备3成')),e1.join());
+});
+
+test('轮播舞台（含切换中的侧卡）不进入平台按钮区、不越出画布',async()=>{
+  const R=await import('../templates/renderer/rules.mjs');
+  for(const a of ['9:16','16:9']){const g=R.geomFor(a),[x,y,w,h]=g.carousel.stage;
+    assert.ok(x>=0&&y>=0&&x+w<=g.W&&y+h<=g.H);
+    for(const z of g.platform)assert.ok(!R.overlaps(z,g.carousel.stage),`${a} 舞台压到平台区 ${z}`);
+    const c=R.carouselBox(g).card;assert.ok(c[0]-x>=g.carousel.fade[0]&&x+w-(c[0]+c[2])>=g.carousel.fade[1],'焦点卡不被渐隐');}
+});

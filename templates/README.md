@@ -4,4 +4,4 @@
 
 renderer/index.tsx接收单期方案和本机只读媒体地址；scripts/studio.mjs与scripts/render-episode.mjs使用同一套组件。画幅由 plan.meta.aspect 决定：竖屏 1080×1920 或横屏 1920×1080。
 
-- `renderer/rules.mjs`：版式几何、动画时长、配色、人物窗时间线、文字比例和防重叠的唯一数值来源；渲染器、编辑页与 check:episode 共同引用，改规则只改这里。
+- `renderer/rules.mjs`：版式几何（含轮播舞台 stage/cx/fade）、动画时长、配色、人物窗时间线、文字比例、防重叠和数字跳动（numberOf/countWindow/countText，终值硬钳制）的唯一数值来源；semantics.ts 的 numberOf 也从这里导出；渲染器、编辑页与 check:episode 共同引用，改规则只改这里。

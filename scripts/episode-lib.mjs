@@ -2,7 +2,7 @@ import {readFile, stat} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
-import {GEOM,GAP,INNER_GAP,DUR,MAX_SLIDES,TONES,planTiming,sceneLayout,toneShares,motionEvents,samplePresenter,overlaps as boxHit,windowClass,carouselMinGap,textWidth,titleSize,accentSize,isTone} from '../templates/renderer/rules.mjs';
+import {GEOM,GAP,INNER_GAP,DUR,MAX_SLIDES,TONES,planTiming,sceneLayout,toneShares,motionEvents,samplePresenter,overlaps as boxHit,windowClass,carouselMinGap,COUNT,countWindow,countText,isCounted,textWidth,titleSize,accentSize,isTone} from '../templates/renderer/rules.mjs';
 
 export const root = fileURLToPath(new URL('../', import.meta.url));
 export const json = async file => JSON.parse(await readFile(file, 'utf8'));
@@ -218,6 +218,25 @@ export function lintPresenter(plan,T,errors,warnings){
   for(let i=1;i<sc.length;i++){const a=T.scenes[i-1].state.kind,b=T.scenes[i].state.kind;if(['circle','rect'].includes(a)&&['circle','rect'].includes(b)&&a!==b&&Math.abs(sc[i-1].to-sc[i].from)<.05)warnings.push(`镜头${i}→${i+1}人物小窗由${ZH_WIN[a]}换成${ZH_WIN[b]}，相邻小窗保持同一形状更稳`);}
 }
 // 色彩多样性：按时长统计色调占比，单一色调>60%报错、>45%提示；15秒以上至少用3种色调。
+// 数字跳动：每个带数字的文字，在落定期限（退场/换下一张）前 0.3s 必须已等于原文终值，之后每帧都精确等于原文（终值硬钳制）。
+// 只用分镜数据和 rules.mjs 的同一个 countText，不渲染画面，几毫秒跑完。
+export function lintCount(plan,T,errors,warnings,{fps=T.fps||30}={}){
+  const list=[];
+  for(const s of T.scenes){
+    const L=`镜头${s.i+1}`;
+    if(s.slides.length)s.slides.forEach((sl,k)=>{if(isCounted(sl.text))list.push({L:`${L}第${k+1}张`,text:sl.text,at:sl.at+.08,deadline:sl.countDeadline});});
+    else (s.scene.items||[]).forEach((it,j)=>{if(isCounted(it.text))list.push({L,text:it.text,at:s.items[j]+.08,deadline:s.countDeadline});});
+  }
+  for(const c of list){
+    const w=countWindow(c.at,c.deadline);
+    if(c.at>=c.deadline-COUNT.settle){errors.push(`${c.L}「${c.text}」出现时离退场不足${COUNT.settle}秒，数字来不及看清；提前出现或延长镜头`);continue;}
+    if(w.end>c.deadline-COUNT.settle+1e-6)errors.push(`${c.L}「${c.text}」数字跳动在${w.end.toFixed(2)}秒才落定，晚于退场前${COUNT.settle}秒（${(c.deadline-COUNT.settle).toFixed(2)}秒）`);
+    for(let t=w.end;t<=c.deadline+1e-6;t+=1/fps){const v=countText(c.text,t,c.at,c.deadline);if(v!==c.text){errors.push(`${c.L}「${c.text}」在${t.toFixed(2)}秒显示为「${v}」，落定后必须精确等于原文`);break;}}
+    if(w.dur>0&&w.dur<COUNT.dur-1e-6)warnings.push(`${c.L}「${c.text}」可用时间短，数字跳动压缩为${w.dur.toFixed(2)}秒`);
+    if(w.dur===0)warnings.push(`${c.L}「${c.text}」可用时间不足${(COUNT.min+COUNT.settle).toFixed(2)}秒，不做跳动，直接显示终值`);
+  }
+  return list.map(c=>({...c,...countWindow(c.at,c.deadline)}));
+}
 export function lintTone(plan,T,errors,warnings){
   for(const [i,s] of (plan.scenes||[]).entries())if(s.tone!==undefined&&!isTone(s.tone))errors.push(`镜头${i+1}色调「${s.tone}」不存在，可选 ${Object.keys(TONES).join('/')}`);
   const shares=toneShares(T),list=Object.entries(shares);if(!list.length)return shares;
@@ -264,6 +283,7 @@ export function lintDesign(ep, {peak=peakOf,blue=blueRatio}={}) {
   lintLayout(plan,T,errors,warnings);
   lintPresenter(plan,T,errors,warnings);
   lintTone(plan,T,errors,warnings);
+  lintCount(plan,T,errors,warnings);
   const assets=new Map((registry.assets||[]).map(a=>[a.id,a])), byFile=new Map((registry.assets||[]).map(a=>[a.file,a]));
   const used=new Set([...(plan.scenes||[]).flatMap(s=>[s.assetId,...(s.items||[]).map(i=>i.assetId),...(s.slides||[]).map(i=>i.assetId)]),byFile.get(plan.background)?.id].filter(Boolean));
   // 画面充实度与色调（规划阶段）：实景镜头占比、铺底实景是否偏蓝、没有实景的纯文字镜头。

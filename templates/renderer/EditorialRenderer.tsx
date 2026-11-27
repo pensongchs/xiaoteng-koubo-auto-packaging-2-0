@@ -5,7 +5,7 @@ import {DEPTH,accentSize,planTiming,sceneLayout,titleSize,toneGlowAt,tunnelCard}
 import {C,CLAMP,DUR,EASE,GRAIN,INK_TEXT,R,SMOOTH,TEXTURE_BG,UI_FONT,enter,mix,rgba,toneOf} from "./design";
 import {Layout,layoutFor,sceneBoxes} from "./layout";
 import {MgDef,iconFor,mgFor,mgPicks,numberOf,ordinalOf} from "./semantics";
-import {Ambient,Badge,CountText,Foreground,Icon,Ring} from "./ornaments";
+import {Ambient,Badge,CountCtx,CountText,Foreground,Icon,Ring} from "./ornaments";
 import {CompareHero,DataHero,DepthTunnel,ImageCarousel,MediaHero,QuoteBar,Slide,carouselIndex} from "./cards";
 
 const fonts=new Map<string,Promise<void>>();
@@ -153,7 +153,7 @@ const SceneContent:React.FC<{scene:EditorialScene;t:number}>=({scene,t})=>{
   return <AbsoluteFill data-layout="scene-group" style={{transform:place||undefined,transformOrigin:"0 0"}}>
     {!scene.overlay&&<AbsoluteFill style={{opacity:headOp,filter:exitBlur>.01?`blur(${exitBlur}px)`:undefined}}><Heading scene={scene} t={t}/></AbsoluteFill>}
     <AbsoluteFill style={{opacity:op,transform:tf||undefined,transformOrigin:`${cx}px ${cy}px`,filter:blur>.01?`blur(${blur}px)`:undefined}}>
-      {scene.kind==="cards"?<ImageCards scene={scene} t={t}/>:scene.kind==="sticker"?<Stickers scene={scene} t={t}/>:scene.kind==="band"?<Broll scene={scene} t={t}/>:scene.kind==="compare"?<Compare scene={scene} t={t}/>:scene.kind==="focus"?<Focus scene={scene} t={t}/>:<TypeScene scene={scene} t={t}/>}
+      <CountCtx.Provider value={s.countDeadline}>{scene.kind==="cards"?<ImageCards scene={scene} t={t}/>:scene.kind==="sticker"?<Stickers scene={scene} t={t}/>:scene.kind==="band"?<Broll scene={scene} t={t}/>:scene.kind==="compare"?<Compare scene={scene} t={t}/>:scene.kind==="focus"?<Focus scene={scene} t={t}/>:<TypeScene scene={scene} t={t}/>}</CountCtx.Provider>
     </AbsoluteFill>
   </AbsoluteFill>;
 };

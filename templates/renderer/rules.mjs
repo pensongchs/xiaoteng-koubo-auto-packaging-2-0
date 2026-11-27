@@ -10,6 +10,32 @@ const len=s=>[...String(s??'')].length;
 export const overlaps=(a,b,gap=0)=>!!a&&!!b&&a[0]<b[0]+b[2]+gap&&a[0]+a[2]+gap>b[0]&&a[1]<b[1]+b[3]+gap&&a[1]+a[3]+gap>b[1];
 export const unionBox=boxes=>{const x=Math.min(...boxes.map(b=>b[0])),y=Math.min(...boxes.map(b=>b[1]));return [x,y,Math.max(...boxes.map(b=>b[0]+b[2]))-x,Math.max(...boxes.map(b=>b[1]+b[3]))-y];};
 
+// ---------- 数字跳动（通用硬规则） ----------
+// 文字里的数字：阿拉伯数字或「三成」「七折」这类比例。返回数字在文字里的位置，供跳动动画替换数字部分。
+const CN_NUM={一:1,二:2,两:2,三:3,四:4,五:5,六:6,七:7,八:8,九:9,十:10};
+export function numberOf(text){
+  const m=text.match(/(\d+(?:\.\d+)?)\s*(%|成|折|万|年|分钟|小时|倍|平|米|套|天|个)?/);
+  if(m){const v=Number(m[1]);const unit=m[2]||"";const ratio=unit==="%"?v/100:unit==="成"?v/10:unit==="折"?v/10:undefined;return {start:m.index,len:m[0].length-unit.length,value:v,decimals:(m[1].split(".")[1]||"").length,ratio:ratio!==undefined&&ratio>0&&ratio<=1?ratio:undefined};}
+  const c=text.match(/([一二三四五六七八九十])(成|折)/);
+  if(c)return {start:c.index,len:1,value:CN_NUM[c[1]],decimals:0,ratio:CN_NUM[c[1]]/10,chinese:true};
+  return undefined;
+}
+// 跳动时长 dur 最长 1.1s；必须在「文字开始退场/被下一张替换」之前至少 settle=0.3s 落到终值；可用时间不足 min 时不跳，直接显示终值。
+export const COUNT={dur:1.1,settle:.3,min:.35};
+export const isCounted=text=>{const n=text?numberOf(text):undefined;return !!n&&!n.chinese;};
+export function countWindow(at,deadline=Infinity){
+  const dur=Math.min(COUNT.dur,deadline-COUNT.settle-at);
+  return dur>=COUNT.min?{at,dur,end:at+dur}:{at,dur:0,end:at};
+}
+// 当前帧显示的文字：跳动结束（含之后）直接返回原文——终值硬钳制，不靠取整；跳动中用三次缓出、绝不超过终值。
+export function countText(text,t,at,deadline=Infinity){
+  const n=numberOf(text);if(!n||n.chinese)return text;
+  const w=countWindow(at,deadline);if(w.dur<=0||t>=w.end)return text;
+  const x=Math.max(0,Math.min(1,(t-at)/w.dur)),p=1-Math.pow(1-x,3);
+  const step=Math.pow(10,-n.decimals),v=Math.min(n.value-step,Math.round(n.value*p/step)*step);
+  return text.slice(0,n.start)+Math.max(0,v).toFixed(n.decimals)+text.slice(n.start+n.len);
+}
+
 // ---------- 画幅几何 ----------
 const P_HERO=[64,540,820,740], L_HERO=[96,240,1360,620];
 export const GEOM={
@@ -17,12 +43,12 @@ export const GEOM={
   heading:{x:64,y:330,w:530},dock:{circle:[656,238,220,220,110],rect:[630,205,230,286,28]},
   platform:[[0,0,1080,180],[900,520,180,1080],[0,1550,1080,370]],faceBox:[300,380,480,560],safe:[64,190,836,1320],
   subtitle:{x:180,y:1410,width:720,h:90,font:48,maxChars:13},overlayBox:[64,1050,820,280],hero:P_HERO,
-  carousel:{w:864,h:700,side:.56,rot:16,persp:1800,stage:[0,540,920,740],cx:464,fade:20},relay:[0,40],enterDy:36,compareDir:'col',minFont:28},
+  carousel:{w:864,h:700,side:.56,rot:16,persp:1800,stage:[0,540,900,740],cx:464,fade:[20,4]},relay:[0,40],enterDy:36,compareDir:'col',minFont:28},
  '16:9':{aspect:'16:9',W:1920,H:1080,fontScale:.9,typeScale:1.32,
   heading:{x:96,y:116,w:900},dock:{circle:[1580,110,240,240,120],rect:[1556,92,280,350,28]},
   platform:[[0,0,1920,60],[0,1010,1920,70]],faceBox:[640,90,640,640],safe:[96,60,1364,950],
   subtitle:{x:360,y:930,width:1200,h:90,font:48,maxChars:22},overlayBox:[96,540,520,320],hero:L_HERO,
-  carousel:{w:520,h:540,side:.84,rot:12,persp:2000,stage:[24,240,1508,620],cx:778,fade:40},relay:[80,0],enterDy:36,compareDir:'row',minFont:24},
+  carousel:{w:520,h:540,side:.84,rot:12,persp:2000,stage:[24,240,1508,620],cx:778,fade:[40,40]},relay:[80,0],enterDy:36,compareDir:'row',minFont:24},
 };
 export const geomFor=aspect=>GEOM[aspect==='16:9'?'16:9':'9:16'];
 
@@ -43,7 +69,7 @@ export function carouselMinGap(c,step){
   return min;
 }
 for(const g of Object.values(GEOM)){let s=Math.ceil(g.carousel.w*.6);while(carouselMinGap(g.carousel,s)<GAP)s+=2;g.carousel.step=s;}
-// 轮播舞台：焦点卡中心 cx、舞台裁切区 stage；可见范围 = 焦点卡 + 左右侧卡（透视投影）在舞台内的部分。
+// 轮播舞台：焦点卡中心 cx、舞台裁切区 stage（竖屏右缘止于平台按钮区 x900，切换中的侧卡也不扫进去）、左右渐隐宽 fade；可见范围 = 焦点卡 + 左右侧卡（透视投影）在舞台内的部分。
 export function carouselBox(g){
   const c=g.carousel,[sx,sy,sw,sh]=c.stage,cy=sy+sh/2,x0s=[],x1s=[];let hh=c.h/2;
   for(const pos of [-1,0,1]){const e=carouselExtent(c,pos,c.step),a=Math.max(sx,c.cx+e.x0),b=Math.min(sx+sw,c.cx+e.x1);if(b-a>=GAP){x0s.push(a);x1s.push(b);hh=Math.max(hh,e.hh);}}
@@ -291,7 +317,10 @@ export function planTiming(plan){
     }
     const base=sceneTone(s);
     const tones=slides.length?slideTones(s,slides,base==='duo'?'ice':base):[];
-    out.push({i,scene:s,mode,marks:marksOf(s),state:states[i],relayIn:rin,relayOut:rout,start,end,items,slides,tone:base,slideTones:tones,env:env[i]});
+    // 数字落定期限：文字开始退场（接力交接或退场动画起点）；轮播/纵深的每张以下一张开始切换为准。
+    const countDeadline=rout?rout.at-HALF:end-DUR.exit,sd=mode==='tunnel'?DUR.tunnel:DUR.carousel;
+    slides.forEach((sl,k)=>{sl.countDeadline=Math.min(countDeadline,slides[k+1]?slides[k+1].at-sd:Infinity);});
+    out.push({i,scene:s,mode,marks:marksOf(s),state:states[i],relayIn:rin,relayOut:rout,start,end,items,slides,tone:base,slideTones:tones,env:env[i],countDeadline});
   });
   return {g,changes,scenes:out,canvas,fps,HALF};
 }
@@ -352,7 +381,7 @@ export function motionEvents(timing){
     if(s.mode==='carousel'||s.mode==='tunnel')s.slides.slice(1).forEach((sl,k)=>push(sl.at-(s.mode==='tunnel'?DUR.tunnel:DUR.carousel)/2,s.mode==='tunnel'?'tunnelPush':'slide',`${L}第${k+2}张`));
     (sc.items||[]).forEach((it,j)=>{
       const t=s.items[j];
-      if(/\d/.test(it.text))push(t+1.1,'countEnd',`${L}「${it.text}」计数落定`);
+      if(isCounted(it.text)){const sl=s.slides.find(x=>x.text===it.text),w=countWindow(sl?sl.at+.08:t,sl?sl.countDeadline:s.countDeadline);if(w.dur>0)push(w.end,'countEnd',`${L}「${it.text}」计数落定`);}
       if(s.mode==='compare'&&j===1){push(t+.3,'strike',`${L}旧观点划掉`);push(t+.65,'check',`${L}新观点打勾`);}
       const m=s.marks;if(s.mode==='quote'&&m&&m[j]!==undefined)push(t+.25,m[j]?'check':'strike',`${L}「${it.text}」${m[j]?'打勾':'打叉'}`);
       if(s.mode==='data'||s.mode==='media')push(t+.05,'item',`${L}「${it.text}」出现`);

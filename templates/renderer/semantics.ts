@@ -29,13 +29,7 @@ export const iconFor=(...texts:(string|undefined)[]):IconName|undefined=>{
 const CN:Record<string,number>={一:1,二:2,两:2,三:3,四:4,五:5,六:6,七:7,八:8,九:9,十:10};
 export const ordinalOf=(s?:string)=>{const m=s?.match(/第([一二三四五六七八九十])|^(首先)|^(其次)|^(最后)/);if(!m)return undefined;return m[1]?CN[m[1]]:m[2]?1:m[3]?2:undefined;};
 // 文字里的数字：可计数（阿拉伯数字或「三成」「七折」这类比例）。返回显示前缀/后缀，供计数动画替换数字部分。
-export function numberOf(text:string){
-  const m=text.match(/(\d+(?:\.\d+)?)\s*(%|成|折|万|年|分钟|小时|倍|平|米|套|天|个)?/);
-  if(m){const v=Number(m[1]);const unit=m[2]||"";const ratio=unit==="%"?v/100:unit==="成"?v/10:unit==="折"?v/10:undefined;return {start:m.index!,len:m[0].length-unit.length,value:v,decimals:(m[1].split(".")[1]||"").length,ratio:ratio!==undefined&&ratio>0&&ratio<=1?ratio:undefined};}
-  const c=text.match(/([一二三四五六七八九十])(成|折)/);
-  if(c)return {start:c.index!,len:1,value:CN[c[1]],decimals:0,ratio:CN[c[1]]/10,chinese:true};
-  return undefined;
-}
+export {numberOf} from "./rules.mjs";
 // MG 元素库：每个元素 = 一个实心图形徽标 + 一种信息图形（viz），只对应房地产口播里的一个常见语义。
 // 全部不加字；数值只取原文（「三成」→比例 0.3，「40分钟」→表盘 40/60），原文没数字时只做示意形态、不显示数字。
 export type Viz="donut"|"gauge"|"bars"|"area"|"grid"|"stars"|"floors"|"plan"|"compass"|"sun"|"distance"|"radius"|"split"|"checklist"|"steps"|"stamp"|"meter"|"hourglass"|"calendar"|"podium"|"key"|"pulse";

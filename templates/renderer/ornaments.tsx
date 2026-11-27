@@ -4,6 +4,9 @@ import {C,CLAMP,EASE,GOLD_TEXT,enter,mix,rgba} from "./design";
 import type {Tone} from "./design";
 import {Glyph,IconName,numberOf} from "./semantics";
 import {GlyphIcon} from "./mg";
+import {countText} from "./rules.mjs";
+// 数字落定期限（秒）：场景/轮播单张开始退场的时刻，由 planTiming 给出；跳动必须在此之前 0.3s 落到终值。
+export const CountCtx=React.createContext<number>(Infinity);
 
 // 确定性伪随机：同一期每帧位置一致。
 const rand=(i:number)=>{const x=Math.sin(i*127.1+311.7)*43758.5453;return x-Math.floor(x);};
@@ -53,8 +56,8 @@ export const CountText:React.FC<{text:string;t:number;at:number;fill:string}>=({
   const n=numberOf(text);
   const style:React.CSSProperties={backgroundImage:fill,WebkitBackgroundClip:"text",backgroundClip:"text",color:"transparent",WebkitTextFillColor:"transparent"};
   if(!n||(n as {chinese?:boolean}).chinese)return <span style={style}>{text}</span>;
-  const p=enter(t,at,1.1,EASE.out),v=(n.value*p).toFixed(n.decimals);
-  return <span style={{...style,fontVariantNumeric:"tabular-nums"}}>{text.slice(0,n.start)}{v}{text.slice(n.start+n.len)}</span>;
+  const deadline=React.useContext(CountCtx);
+  return <span style={{...style,fontVariantNumeric:"tabular-nums"}}>{countText(text,t,at,deadline)}</span>;
 };
 export const Ring:React.FC<{ratio:number;t:number;at:number;size:number}>=({ratio,t,at,size})=>{
   const p=enter(t,at+.1,1.1,EASE.out),r=size/2-7;
