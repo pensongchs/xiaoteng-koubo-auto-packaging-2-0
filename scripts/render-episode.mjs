@@ -29,7 +29,7 @@ try{
  media=await createMediaServer(ep);
  const serveUrl=await bundle({entryPoint:path.join(root,'renderer/index.tsx'),outDir:path.join(work,'bundle'),publicDir:null,enableCaching:false,onProgress:()=>{}});
  browser=await openBrowser('chrome',{browserExecutable:values.browser||process.env.CHROME_PATH||null,chromeMode:'headless-shell',chromiumOptions:{gl:'swangle'}});
- const common={serveUrl,puppeteerInstance:browser,logLevel:'warn',inputProps:{plan:ep.plan,sourceUrl:`${media.base}/source.mp4`,assetBase:`${media.base}/assets`,sourceFrameBase:`${media.base}/frame.jpg`}};
+ const common={serveUrl,puppeteerInstance:browser,logLevel:'warn',inputProps:{plan:ep.plan,assetBase:`${media.base}/assets`,sourceFrameBase:`${media.base}/frame.jpg`}};
  const composition=await selectComposition({...common,id:values.safe?'EditorialSafe':'Editorial'});
  if(frame!==null){await renderStill({...common,composition,frame,output,imageFormat:'png',scale});console.log(`静帧完成：${output}`);}
  else{

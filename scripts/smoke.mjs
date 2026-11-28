@@ -15,7 +15,7 @@ execFileSync('ffmpeg',['-v','error','-y','-f','lavfi','-i',`color=c=black:size=$
 execFileSync(process.execPath,[path.join(root,'scripts/create-episode.mjs'),dir,'--source',source],{stdio:'inherit'});
 if(JSON.parse(await readFile(path.join(dir,'shotPlan.json'),'utf8')).meta.aspect!==aspect)throw Error(`自动画幅判断错误：期望 ${aspect}`);
 const plan=await json(path.join(dir,'shotPlan.json'));
-plan.meta.title='小滕口播 · 本机编辑演示';
+plan.meta.title='小滕口播成片演示';
 const quote='先看生活品质，再看公共空间，电梯、楼道、物业，最后看维护水平。';
 await writeFile(path.join(dir,'文案.md'),quote);
 plan.captions=[{start:0,end:3,text:'先看生活品质',key:'生活品质'},{start:3,end:6,text:'再看公共空间',key:'公共空间'},{start:6,end:9,text:'最后看维护水平',key:'维护水平'}];

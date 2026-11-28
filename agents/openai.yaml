@@ -1,4 +1,4 @@
 interface:
   display_name: "小滕口播视频自己剪辑skill"
-  short_description: "在自己的电脑上引导导入口播视频和本地素材，自动包装、拖动调整并导出成片"
+  short_description: "在使用者本机按台词包装口播视频，检查后直接交付成片"
   default_prompt: "用 $xiaoteng-koubo-video-self-edit-skill 包装我录制的口播视频，有指定城市或自摄素材时按台词放入，没有额外要求就按模板完成成片。"

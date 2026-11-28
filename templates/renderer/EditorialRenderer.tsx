@@ -1,9 +1,9 @@
 import React from "react";
-import {AbsoluteFill, Audio, Img, Html5Video, Sequence, cancelRender, continueRender, delayRender, getInputProps, getRemotionEnvironment, interpolate, interpolateColors, staticFile, useCurrentFrame, useVideoConfig} from "remotion";
+import {AbsoluteFill, Img, cancelRender, continueRender, delayRender, interpolate, interpolateColors, useCurrentFrame, useVideoConfig} from "remotion";
 import {samplePresenter} from "./presenterTimeline";
 import {DEPTH,accentSize,planTiming,sceneLayout,titleSize,toneGlowAt,tunnelCard} from "./rules.mjs";
 import {C,CLAMP,DUR,EASE,GRAIN,INK_TEXT,R,SMOOTH,TEXTURE_BG,UI_FONT,enter,mix,rgba,toneOf} from "./design";
-import {Layout,layoutFor,sceneBoxes} from "./layout";
+import {Layout,layoutFor} from "./layout";
 import {MgDef,iconFor,mgFor,mgPicks,numberOf,ordinalOf} from "./semantics";
 import {Ambient,Badge,CountCtx,CountText,Foreground,Icon,Ring} from "./ornaments";
 import {CompareHero,DataHero,DepthTunnel,ImageCarousel,MediaHero,QuoteBar,Slide,carouselIndex} from "./cards";
@@ -21,11 +21,10 @@ export type Placement={x:number;y:number;scale:number};
 type Item={text:string;at:number;label?:string;assetId?:string;image?:string;video?:string;videoStart?:number;crop?:string;sourceText:string};
 export type EditorialScene={from:number;to:number;kind:"type"|"cards"|"sticker"|"band"|"compare"|"focus";title?:string;accent?:string;sourceText:string;pip:"circle"|"rect"|"hidden";overlay?:boolean;assetId?:string;image?:string;video?:string;videoStart?:number;crop?:string;items:Item[];summary?:Item;placement?:Placement;presenter?:{x:number;y:number};slides?:Slide[]};
 export type EditorialPlan={meta:{title?:string;fps:number;duration:number;font?:string;aspect?:"9:16"|"16:9";aspectSource?:"auto"|"manual";orientation?:"portrait"|"landscape";sourceSize?:number[];sourceRotation?:number;backdrop?:"auto"|"scene"|"texture"|"blur"|"gradient"|"image";subtitle?:{x:number;y:number;width:number};faceBox?:number[]};background?:string;scenes:EditorialScene[];captions:{start:number;end:number;text:string;key?:string}[];music?:{file:string;volume:number};sfx?:{at:number;file:string;volume:number}[]};
-export {layoutFor,sceneBoxes};
-export function createEditorialRenderer(plan:EditorialPlan, sourceUrl="http://127.0.0.1:4342/source.mp4", assetBase?:string){
+export {layoutFor};
+export function createEditorialRenderer(plan:EditorialPlan, assetBase:string, sourceFrameBase:string){
 const L:Layout=layoutFor(plan.meta.aspect),W=L.W,H=L.H,fs=(n:number)=>Math.round(n*L.fontScale),CANVAS:[number,number]=[W,H];
-const mediaFile=(file:string)=>assetBase?`${assetBase}/${file.split("/").map(encodeURIComponent).join("/")}`:staticFile(file);
-const SOURCE=sourceUrl;
+const mediaFile=(file:string)=>`${assetBase}/${file.split("/").map(encodeURIComponent).join("/")}`;
 const scenes=plan.scenes;
 const dock=L.dock;
 // 统一时间规划（rules.mjs，规划检查共用）：人物窗状态与缩放、接力转场、内容进退场时间窗（人物窗让出包络+24px 后才进场、
@@ -43,9 +42,7 @@ const LAYOUTS=new Map(timing.scenes.map(s=>[s.scene as EditorialScene,sceneLayou
 const lay=(scene:EditorialScene)=>LAYOUTS.get(scene)!;
 const toneFor=(scene:EditorialScene)=>{const k=st(scene).tone;return toneOf(k==="duo"?"gold":k);};
 function frameSource(asset:string,time:number){
-  if(!getRemotionEnvironment().isRendering)return null;
-  const base=getInputProps<{sourceFrameBase?:string}>().sourceFrameBase;
-  return base?`${base}?asset=${encodeURIComponent(asset)}&frame=${Math.max(0,Math.round(time*plan.meta.fps))}`:null;
+  return `${sourceFrameBase}?asset=${encodeURIComponent(asset)}&frame=${Math.max(0,Math.round(time*plan.meta.fps))}`;
 }
 const gradientText=(fill:string):React.CSSProperties=>({backgroundImage:fill,WebkitBackgroundClip:"text",backgroundClip:"text",color:"transparent",WebkitTextFillColor:"transparent"});
 
@@ -59,8 +56,7 @@ const Photo:React.FC<{image?:string;crop?:string;scale?:number;dy?:number;style?
 const Media:React.FC<{image?:string;video?:string;from:number;videoStart?:number;t:number;crop?:string;scale?:number;dy?:number}>=({image,video,from,videoStart=0,t,crop,scale=1,dy=0})=>{
   if(!video)return <Photo image={image} crop={crop} scale={scale} dy={dy}/>;
   const st:React.CSSProperties={width:"100%",height:"100%",objectFit:"cover",objectPosition:crop||"50% 50%",transform:`translate3d(0,${dy}px,0) scale(${scale})`};
-  const still=frameSource(video,Math.max(0,t-from)+videoStart);
-  return still?<Img src={still} style={st}/>:<Sequence from={Math.round(from*plan.meta.fps)} premountFor={plan.meta.fps} style={{width:"100%",height:"100%",overflow:"hidden"}}><Html5Video muted pauseWhenBuffering src={mediaFile(video)} trimBefore={Math.round(videoStart*plan.meta.fps)} style={st}/></Sequence>;
+  return <Img src={frameSource(video,Math.max(0,t-from)+videoStart)} style={st}/>;
 };
 
 // MG 信息块组：按本镜文字自动挑选（semantics.ts MG_LIBRARY），错峰弹入；不加字，数值只读原文。
@@ -157,10 +153,8 @@ const SceneContent:React.FC<{scene:EditorialScene;t:number}>=({scene,t})=>{
     </AbsoluteFill>
   </AbsoluteFill>;
 };
-const SourceLayer:React.FC<{t:number;style:React.CSSProperties;show:boolean}>=({t,style,show})=>{
-  const still=frameSource("source",t);
-  return still?(show?<Img src={still} style={style}/>:null):<Html5Video muted pauseWhenBuffering acceptableTimeShiftInSeconds={.25} src={SOURCE} style={style}/>;
-};
+const SourceLayer:React.FC<{t:number;style:React.CSSProperties;show:boolean}>=({t,style,show})=>
+  show?<Img src={frameSource("source",t)} style={style}/>:null;
 // 底板（meta.backdrop）：auto 默认——有 plan.background（每期按文案上网找的实景）就虚化压暗、暖调铺底；没有就退回暖黑质感底。
 // scene 强制实景铺底；texture 暖黑炭灰+金色柔光+颗粒；blur 原片极度模糊只留色调。旧值 gradient=texture、image=scene。
 const mode=(()=>{const m=plan.meta.backdrop||"auto";if(m==="gradient")return "texture";if(m==="image")return "scene";if(m==="auto")return plan.background?"scene":"texture";if(m==="scene"&&!plan.background)return "texture";return m;})();
@@ -217,14 +211,11 @@ const Video:React.FC=()=>{
   return <AbsoluteFill data-review-canvas style={{background:C.bg,fontFamily:'"Puhui","PingFang SC",sans-serif',fontWeight:900,color:C.ink}}>
     <Backdrop t={t} amount={ambient} glow={glow}/>
     {scenes.filter(scene=>(scene.kind==="band"||scene.kind==="focus")&&t>=scene.from-1&&t<scene.to+HALF+.05).map(scene=><SceneBackdrop key={scene.from} scene={scene} t={t}/>)}
-    {!getRemotionEnvironment().isRendering&&<Audio src={SOURCE}/>}
     {visibleScenes.filter(scene=>!scene.overlay).map(scene=><SceneContent key={scene.from} scene={scene} t={t}/>)}
     <Foreground t={t} W={W} H={H} amount={ambient} glow={glow}/>
     <Presenter t={t}/>
     {visibleScenes.filter(scene=>scene.overlay).map(scene=><SceneContent key={scene.from} scene={scene} t={t}/>)}
     <Caption t={t} opacity={captionOpacity}/>
-    {!getRemotionEnvironment().isRendering&&plan.music&&<Audio src={mediaFile(plan.music.file)} volume={plan.music.volume*.45}/>}
-    {!getRemotionEnvironment().isRendering&&plan.sfx?.map((effect,i)=><Sequence key={i} from={Math.round(effect.at*fps)} durationInFrames={fps} layout="none"><Audio src={mediaFile(effect.file)} volume={effect.volume}/></Sequence>)}
   </AbsoluteFill>;
 };
 const SafeVideo:React.FC=()=>{const face=plan.meta.faceBox||L.faceBox;return <AbsoluteFill><Video/>
@@ -233,5 +224,5 @@ const SafeVideo:React.FC=()=>{const face=plan.meta.faceBox||L.faceBox;return <Ab
   <div style={{position:"absolute",left:face[0],top:face[1],width:face[2],height:face[3],border:"2px dashed #f2c14e"}}/>
 </AbsoluteFill>;};
 
-return {Video,SafeVideo,layout:L};
+return {Video,SafeVideo};
 }

@@ -36,12 +36,13 @@ test('实际静音中的识别幻听不进入字幕，语音时间不前移',()=
 test('本地服务按范围只读登记文件，不暴露目录',async()=>{
  const dir=await mkdtemp(path.join(tmpdir(),'koubo-media-test-')),file=path.join(dir,'source.mp4');
  await writeFile(file,Buffer.from('0123456789'));
- const media=await createMediaServer({source:file,plan:{meta:{fps:30},scenes:[]},assetPaths:new Map()});
+ const media=await createMediaServer({source:file,plan:{meta:{fps:30},scenes:[]},assetPaths:new Map([['fixture.mp4',file]])});
  try{
-  const response=await fetch(`${media.base}/source.mp4`,{headers:{Range:'bytes=2-5'}});
+  const response=await fetch(`${media.base}/assets/fixture.mp4`,{headers:{Range:'bytes=2-5'}});
   assert.equal(response.status,206);assert.equal(await response.text(),'2345');assert.equal(response.headers.get('cache-control'),'no-store');
   assert.equal((await fetch(`${media.base}/assets/private.txt`)).status,404);
-  assert.equal((await fetch(`${media.base}/source.mp4`,{headers:{Range:'bytes=99-100'}})).status,416);
+  assert.equal((await fetch(`${media.base}/source.mp4`)).status,404);
+  assert.equal((await fetch(`${media.base}/assets/fixture.mp4`,{headers:{Range:'bytes=99-100'}})).status,416);
  }finally{await media.close();await rm(dir,{recursive:true,force:true});}
 });
 test('设计检查：字幕无标点带重点词，包装不复述字幕，不堆字、不压脸、不引导关注',()=>{

@@ -17,5 +17,5 @@
     "noEmit": true,
     "jsx": "react-jsx"
   },
-  "include": ["src", "vite.config.ts", "templates/renderer/EditorialRenderer.tsx", "templates/renderer/presenterTimeline.ts", "renderer"]
+  "include": ["renderer", "templates/renderer"]
 }

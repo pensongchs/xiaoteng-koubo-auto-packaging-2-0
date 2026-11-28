@@ -27,7 +27,7 @@ export async function createMediaServer(ep) {
     child.on('close',code=>{children.delete(child);const bytes=Buffer.concat(chunks);if(code||!bytes.length){if(!res.headersSent)res.writeHead(500);res.end();return;}if(!res.destroyed){res.writeHead(200,{'Content-Type':'image/jpeg','Content-Length':bytes.length});res.end(bytes);}});
     res.on('close',()=>{if(child.exitCode===null)child.kill();});return;
    }
-   const file=route==='source.mp4'?ep.source:route.startsWith('assets/')?ep.assetPaths.get(route.slice(7)):null;
+   const file=route.startsWith('assets/')?ep.assetPaths.get(route.slice(7)):null;
    if(!file){res.writeHead(404);res.end();return;}
    const {size}=await stat(file);let start=0,end=size-1,status=200;
    const headers={'Content-Type':mime[path.extname(file).toLowerCase()]||'application/octet-stream','Accept-Ranges':'bytes'};
