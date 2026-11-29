@@ -1,7 +1,7 @@
 {
-  "name": "xiaoteng-koubo-video-self-edit-skill",
+  "name": "xiaoteng-koubo-auto-packaging-2-0",
   "private": true,
-  "version": "0.1.0",
+  "version": "2.0.0",
   "type": "module",
   "scripts": {
     "build": "tsc --noEmit",

@@ -9,7 +9,7 @@ import {root,loadEpisode,mediaInfo,validateEpisode,lintDesign} from './episode-l
 import {createMediaServer} from './media-server.mjs';
 import {duckGraph} from '../templates/renderer/rules.mjs';
 
-const {values,positionals}=parseArgs({allowPositionals:true,options:{from:{type:'string'},to:{type:'string'},still:{type:'string'},safe:{type:'boolean'},scale:{type:'string',default:'1'},browser:{type:'string'},output:{type:'string'}}});
+const {values,positionals}=parseArgs({allowPositionals:true,options:{from:{type:'string'},to:{type:'string'},still:{type:'string'},safe:{type:'boolean'},scale:{type:'string',default:'1'},concurrency:{type:'string',default:'1'},browser:{type:'string'},output:{type:'string'}}});
 if(!positionals[0])throw Error('用法：npm run render -- "单期目录" [--from 0 --to 15] [--still 5 --safe] [--scale 0.5]');
 const ep=await loadEpisode(positionals[0]),info=mediaInfo(ep.source);
 validateEpisode(ep,info,await readFile(path.join(ep.dir,'文案.md'),'utf8'));
@@ -28,13 +28,15 @@ const work=await mkdtemp(path.join(tmpdir(),'koubo-render-'));let browser,media;
 try{
  media=await createMediaServer(ep);
  const serveUrl=await bundle({entryPoint:path.join(root,'renderer/index.tsx'),outDir:path.join(work,'bundle'),publicDir:null,enableCaching:false,onProgress:()=>{}});
- browser=await openBrowser('chrome',{browserExecutable:values.browser||process.env.CHROME_PATH||null,chromeMode:'headless-shell',chromiumOptions:{gl:'swangle'}});
+ const gl=process.env.REMOTION_GL||(process.platform==='darwin'?'angle':'swangle');
+ browser=await openBrowser('chrome',{browserExecutable:values.browser||process.env.CHROME_PATH||null,chromeMode:'headless-shell',chromiumOptions:{gl}});
  const common={serveUrl,puppeteerInstance:browser,logLevel:'warn',inputProps:{plan:ep.plan,assetBase:`${media.base}/assets`,sourceFrameBase:`${media.base}/frame.jpg`}};
  const composition=await selectComposition({...common,id:values.safe?'EditorialSafe':'Editorial'});
  if(frame!==null){await renderStill({...common,composition,frame,output,imageFormat:'png',scale});console.log(`静帧完成：${output}`);}
  else{
   let step=-1;
-  await renderMedia({...common,composition,outputLocation:path.join(work,'visual.mp4'),frameRange:[first,last],scale,codec:'h264',pixelFormat:'yuv420p',crf:18,imageFormat:'jpeg',jpegQuality:95,muted:true,concurrency:1,onProgress:({progress})=>{const next=Math.floor(progress*10);if(next!==step){step=next;console.log(`画面渲染 ${step*10}%`);}}});
+  const concurrency=Math.max(1,Math.min(4,Math.round(Number(values.concurrency)||1)));
+  await renderMedia({...common,composition,outputLocation:path.join(work,'visual.mp4'),frameRange:[first,last],scale,codec:'h264',pixelFormat:'yuv420p',crf:18,imageFormat:'jpeg',jpegQuality:95,muted:true,concurrency,onProgress:({progress})=>{const next=Math.floor(progress*10);if(next!==step){step=next;console.log(`画面渲染 ${step*10}%`);}}});
   const effects=(ep.plan.sfx||[]).filter(e=>e.at>=from&&e.at<from+duration),files=[...new Set(effects.map(e=>e.file))];
   const args=['-v','error','-y','-i',path.join(work,'visual.mp4'),'-i',ep.source];
   for(const file of files)args.push('-i',ep.assetPaths.get(file));

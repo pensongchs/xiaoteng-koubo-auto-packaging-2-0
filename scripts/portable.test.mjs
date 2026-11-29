@@ -11,6 +11,7 @@ import {carouselIndex} from '../templates/renderer/design.ts';
 import {MG_LIBRARY,iconFor,mgFor,mgPicks,numberOf,ordinalOf} from '../templates/renderer/semantics.ts';
 import {slotsFor} from './footage-slots.mjs';
 import {createMediaServer} from './media-server.mjs';
+import {planTiming,samplePresenter} from '../templates/renderer/rules.mjs';
 
 test('字幕保留视频绝对时间与空隙',()=>{
  const result=parseSrt('1\n00:00:02,250 --> 00:00:03,500\n先看生活品质\n\n2\n00:00:05,100 --> 00:00:06,200\n再看公共空间\n');
@@ -28,6 +29,20 @@ test('导出阻止缩短原片和编造原文',()=>{
  const card=t=>({plan:{...ep.plan,scenes:[{from:1,to:3,kind:'type',sourceText:'先看生活品质',pip:'circle',items:[{text:t,at:1.5,sourceText:'生活品质'}]}]},registry:{assets:[]}});
  validateEpisode(card('住得舒心'),info,'先看生活品质');
  assert.throws(()=>validateEpisode(card('品质提升30%'),info,'先看生活品质'),/编造数据/);
+});
+test('字幕驱动分镜：保护前5秒，并限制人物小窗使用同段的动态B-roll',()=>{
+ const captions=[{start:0,end:4.95,text:'这是看房开场',key:'开场'},{start:5,end:9.8,text:'到现场看住宅布局',key:'现场'}];
+ const plan={meta:{duration:12,fps:30,editorial:'guided'},captions,scenes:[]};
+ const asset={id:'tour',file:'img/tour.jpg',videoFile:'video/tour.mp4',source:'测试',license:'测试',nature:'实拍'};
+ const scene={from:5,to:9.8,kind:'focus',visual:'footage',camera:'push',pip:'circle',sourceText:captions[1].text,items:[{text:'纵深走访',sourceText:captions[1].text,at:5.4}],assetId:asset.id,image:asset.file,video:asset.videoFile,matchReason:{object:'户型',action:'走访',environment:'住宅',mood:'中性'}};
+ const check=shot=>validateEpisode({plan:{...plan,scenes:[shot]},registry:{assets:[asset]}},{duration:12,fps:30,hasAudio:true},captions.map(c=>c.text).join(''));
+ assert.doesNotThrow(()=>check(scene));
+ assert.throws(()=>check({...scene,from:4.9}),/开场前5秒/);
+ assert.throws(()=>check({...scene,video:undefined}),/动态 B-roll/);
+ assert.throws(()=>check({...scene,sourceText:captions[0].text}),/不在本镜字幕时间/);
+ const timing=planTiming({...plan,scenes:[scene]});
+ assert.equal(timing.changes[0].start,5);
+ assert.equal(samplePresenter(timing.changes,4.99,timing.canvas).kind,'full');
 });
 test('实际静音中的识别幻听不进入字幕，语音时间不前移',()=>{
  const cues=[{start:1,end:2,text:'生活品质'},{start:4.8,end:6,text:'幻听文字'},{start:7,end:8,text:'公共空间'}];
@@ -332,4 +347,28 @@ test('包装不复述字幕：连续≥ECHO.minRun字相同或整体是字幕子
   const ep={plan:{meta:{duration:8,fps:30},captions:captions.map(c=>({...c,key:c.text.slice(-2)})),scenes:[{from:6,to:8,kind:'sticker',sourceText:'房子是用来住的',pip:'hidden',overlay:true,items:[{text:'用来住的',at:6.2,sourceText:'房子是用来住的'}]}]},registry:{assets:[]}};
   assert.match(lintDesign(ep).errors.join(),/复述字幕「房子是用来住的」/);
   ep.plan.scenes[0].items[0].text='回归居住本身';assert.doesNotMatch(lintDesign(ep).errors.join(),/复述/);
+});
+
+test('2.0 多锚点空间系统与全屏画布：左右交替/split双侧/肩侧/board画布在横竖屏均零碰撞',()=>{
+  const R2=R;
+  for(const aspect of ['16:9','9:16']){
+    const g=R2.geomFor(aspect),sub=[g.subtitle.x,g.subtitle.y,g.subtitle.width,g.subtitle.h];
+    const cases=[
+      {from:0.5,to:4,kind:'type',visual:'parallel',anchor:'split',overlay:true,pip:'circle',sourceText:'跟中介还是自己去',items:[{text:'经纪带看',at:0.8,sourceText:'跟中介'},{text:'自访案场',at:2.2,sourceText:'自己去'}]},
+      {from:6,to:10,kind:'type',visual:'kinetic',anchor:'right',overlay:true,pip:'circle',sourceText:'价格一样',items:[{text:'同盘同价',at:6.2,sourceText:'价格一样'}]},
+      {from:11,to:15,kind:'type',visual:'stamp',anchor:'shoulder-right',overlay:true,pip:'circle',sourceText:'不可能',items:[{text:'并非加价',at:11.3,sourceText:'不可能'}]},
+      {from:16,to:20,kind:'type',visual:'callout',anchor:'shoulder-left',overlay:true,pip:'circle',sourceText:'免费军师',items:[{text:'多手参考',at:16.3,sourceText:'免费军师'}]},
+      {from:21,to:27,kind:'type',visual:'board',boardTheme:'paper',overlay:false,pip:'circle',sourceText:'流程',items:[{text:'寻找买家',at:21.5,sourceText:'流程'},{text:'完成签约',at:23.5,sourceText:'流程'},{text:'按单结算',at:25.2,sourceText:'流程'}]},
+    ];
+    for(const sc of cases){
+      const envs=R2.sceneEnvelope(g,sc);
+      assert.equal(envs.length,sc.anchor==='split'?2:1,`${aspect} ${sc.visual}`);
+      for(const e of envs){
+        assert.ok(e.box[0]>=0&&e.box[1]>=0&&e.box[0]+e.box[2]<=g.W&&e.box[1]+e.box[3]<=g.H,`${aspect} ${sc.visual} 越界`);
+        assert.ok(!R2.overlaps(e.box,sub,R2.GAP),`${aspect} ${sc.visual} 压字幕`);
+        if(sc.overlay)assert.ok(!R2.overlaps(e.box,g.faceBox),`${aspect} ${sc.visual} 压脸`);
+        else assert.ok(!R2.overlaps(e.box,g.dock.circle,R2.GAP),`${aspect} ${sc.visual} 压人物圆窗`);
+      }
+    }
+  }
 });

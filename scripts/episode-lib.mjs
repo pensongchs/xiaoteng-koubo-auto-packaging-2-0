@@ -2,7 +2,7 @@ import {readFile, stat} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
-import {GEOM,GAP,INNER_GAP,DUR,MAX_SLIDES,TONES,planTiming,sceneLayout,toneShares,motionEvents,samplePresenter,overlaps as boxHit,windowClass,carouselMinGap,QUOTE,CAROUSEL_FADE_MIN,COUNT,countWindow,countText,isCounted,textWidth,titleSize,accentSize,isTone,echoIssues} from '../templates/renderer/rules.mjs';
+import {GEOM,GAP,INNER_GAP,DUR,MAX_SLIDES,TONES,planTiming,sceneLayout,toneShares,motionEvents,samplePresenter,overlaps as boxHit,windowClass,carouselMinGap,QUOTE,CAROUSEL_FADE_MIN,COUNT,countWindow,countText,isCounted,textWidth,titleSize,accentSize,isTone,echoIssues,OPENING_FULL_SECONDS,GUIDED_VISUALS,GUIDED_ANCHORS,BOARD_THEMES,FOOTAGE_CAMERAS} from '../templates/renderer/rules.mjs';
 
 export const root = fileURLToPath(new URL('../', import.meta.url));
 export const json = async file => JSON.parse(await readFile(file, 'utf8'));
@@ -98,6 +98,29 @@ export function validateEpisode(ep, info, transcript) {
     last=s.to;
     if(!['type','cards','sticker','band','compare','focus'].includes(s.kind)||!['circle','rect','hidden'].includes(s.pip))fail(`镜头${i+1}类型不支持`);
     quote(s.sourceText,'镜头原文');
+    if(plan.meta.editorial==='guided'||s.visual){
+      if(!GUIDED_VISUALS.includes(s.visual))fail(`镜头${i+1}要选用真人图解、全屏解释画布或动态实拍`);
+      if(s.anchor!==undefined&&!GUIDED_ANCHORS.includes(s.anchor))fail(`镜头${i+1}锚点「${s.anchor}」不支持`);
+      if(s.boardTheme!==undefined&&!BOARD_THEMES.includes(s.boardTheme))fail(`镜头${i+1}画布主题「${s.boardTheme}」不支持`);
+      const captions=plan.captions.filter(c=>c.start<s.to&&c.end>s.from);
+      const localSpeech=normalize(captions.map(c=>c.text).join(''));
+      if(!localSpeech.includes(normalize(s.sourceText)))fail(`镜头${i+1}引用的台词不在本镜字幕时间范围`);
+      if(s.visual==='footage'){
+        if(s.overlay||s.pip==='hidden'||!s.video)fail(`镜头${i+1}只有采用动态 B-roll 才缩小人物，并保留可见小窗`);
+        if(s.from<OPENING_FULL_SECONDS)fail('开场前5秒保持真人全屏');
+        if(!FOOTAGE_CAMERAS.includes(s.camera))fail(`镜头${i+1}需明确运镜方式`);
+      }else if(s.visual==='board'){
+        if(s.overlay||s.pip==='hidden')fail(`镜头${i+1}全屏解释画布需缩小人物并保留可见小窗`);
+        if(s.from<OPENING_FULL_SECONDS)fail('开场前5秒保持真人全屏');
+      }else if(!s.overlay||s.video){
+        fail(`镜头${i+1}信息图解保留真人全屏，动态实拍请使用 footage`);
+      }
+      const maxCues=['footage','parallel','device','kinetic','callout','stat','stamp'].includes(s.visual)?2:3;
+      if(!Array.isArray(s.items)||s.items.length<1||s.items.length>maxCues)fail(`镜头${i+1}的图解需要1至${maxCues}个台词节点`);
+      if(s.visual==='merge'&&s.items.length!==3)fail(`镜头${i+1}的汇合图需要两路输入与一个汇合结果`);
+      if(s.visual==='device'&&!s.image)fail(`镜头${i+1}的设备图解需要经过审核的屏幕素材`);
+      if(s.placement)fail(`镜头${i+1}的图解使用模板安全区域，不能单独平移放大`);
+    }
     if(s.placement&&!([s.placement.x,s.placement.y,s.placement.scale].every(Number.isFinite)&&s.placement.scale>=.5&&s.placement.scale<=1.2))fail('图文位置或缩放值不合法');
     if(s.presenter&&![s.presenter.x,s.presenter.y].every(Number.isFinite))fail('人物窗位置不合法');
     // 卡片文字可提炼或换说法，不要求逐字摘自原文；但其中的数字必须出现在原文里（不编造数据），出处由 sourceText 回溯。
@@ -162,7 +185,7 @@ export function lintLayout(plan,T,errors,warnings){
     }
     const head=s.env.find(e=>e.name==='标题'),card=s.env.find(e=>e.name!=='标题');
     if(head&&card&&boxHit(head.static,card.box,GAP))errors.push(`${label}标题与${card.name}动画范围间距不足${GAP}px`);
-    if(sc.overlay&&boxHit(card.box,faceBox))errors.push(`${label}真人上的包装压到人脸区，向下移或改小`);
+    if(sc.overlay&&s.env.some(e=>boxHit(e.box,faceBox)))errors.push(`${label}真人上的包装压到人脸区，向下移或改小`);
     if(sc.title&&textWidth(sc.title,titleSize(g,sc.title))*(sc.placement?.scale||1)>g.heading.w)errors.push(`${label}标题「${sc.title}」超出标题区宽度`);
     if(sc.accent&&textWidth(sc.accent,accentSize(g))>g.heading.w)errors.push(`${label}副标题「${sc.accent}」超出标题区宽度`);
     if(s.state.reason&&sc.pip!=='hidden'&&!sc.overlay)warnings.push(`${label}人物窗会被隐藏：${s.state.reason}；挪开图文或人物窗`);
@@ -302,8 +325,8 @@ export function lintDesign(ep, {peak=peakOf,blue=blueRatio}={}) {
   const used=new Set([...(plan.scenes||[]).flatMap(s=>[s.assetId,...(s.items||[]).map(i=>i.assetId),...(s.slides||[]).map(i=>i.assetId)]),byFile.get(plan.background)?.id].filter(Boolean));
   // 画面充实度与色调（规划阶段）：实景镜头占比、铺底实景是否偏蓝、没有实景的纯文字镜头。
   const stats=footageStats(plan);
-  if(!plan.background&&!['texture','gradient','blur'].includes(plan.meta?.backdrop))warnings.push('没有铺底实景（plan.background），背景会退回暖黑质感底；建议按文案找一张城市/楼盘实景');
-  if(stats.realRatio<.5)warnings.push(`实景镜头只占${Math.round(stats.realRatio*100)}%，画面偏空；给更多镜头安排实景图片或视频（scripts/footage-slots.mjs 可列出槽位）`);
+  if(plan.meta?.editorial!=='guided'&&!plan.background&&!['texture','gradient','blur'].includes(plan.meta?.backdrop))warnings.push('没有铺底实景（plan.background），背景会退回暖黑质感底；建议按文案找一张城市/楼盘实景');
+  if(plan.meta?.editorial!=='guided'&&stats.realRatio<.5)warnings.push(`实景镜头只占${Math.round(stats.realRatio*100)}%，画面偏空；给更多镜头安排实景图片或视频（scripts/footage-slots.mjs 可列出槽位）`);
   const bgFile=plan.background&&ep.assetPaths?.get(plan.background);
   if(bgFile){const r=blue(bgFile);if(r>.45)errors.push(`铺底实景偏蓝（蓝色像素${Math.round(r*100)}%），换暖调或黄昏/室内实景`);else if(r>.25)warnings.push(`铺底实景蓝色像素${Math.round(r*100)}%，偏冷；渲染会压暖，最好换暖调素材`);}
   for(const id of used){const a=assets.get(id);if(!a)continue;

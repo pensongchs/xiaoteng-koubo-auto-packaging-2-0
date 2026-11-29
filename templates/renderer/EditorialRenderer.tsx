@@ -1,10 +1,12 @@
 import React from "react";
 import {AbsoluteFill, Img, cancelRender, continueRender, delayRender, interpolate, interpolateColors, useCurrentFrame, useVideoConfig} from "remotion";
 import {samplePresenter} from "./presenterTimeline";
-import {DEPTH,accentSize,planTiming,sceneLayout,titleSize,toneGlowAt,tunnelCard} from "./rules.mjs";
+import {DEPTH,accentSize,guidedAnchor,guidedBoxes,planTiming,sceneLayout,titleSize,toneGlowAt,tunnelCard} from "./rules.mjs";
 import {C,CLAMP,DUR,EASE,GRAIN,INK_TEXT,R,SMOOTH,TEXTURE_BG,UI_FONT,enter,mix,rgba,toneOf} from "./design";
 import {Layout,layoutFor} from "./layout";
-import {MgDef,iconFor,mgFor,mgPicks,numberOf,ordinalOf} from "./semantics";
+import {GuidedBoard,GuidedGraphic,footageTransform} from "./GuidedGraphics";
+import type {BoardTheme,FootageCamera,GuidedAnchor,GuidedVisual} from "./GuidedGraphics";
+import {Glyph,MgDef,iconFor,mgFor,mgPicks,numberOf,ordinalOf} from "./semantics";
 import {Ambient,Badge,CountCtx,CountText,Foreground,Icon,Ring} from "./ornaments";
 import {CompareHero,DataHero,DepthTunnel,ImageCarousel,MediaHero,QuoteBar,Slide,carouselIndex} from "./cards";
 
@@ -18,9 +20,9 @@ function useLocalFont(url:string){
   },[url,handle]);
 }
 export type Placement={x:number;y:number;scale:number};
-type Item={text:string;at:number;label?:string;assetId?:string;image?:string;video?:string;videoStart?:number;crop?:string;sourceText:string};
-export type EditorialScene={from:number;to:number;kind:"type"|"cards"|"sticker"|"band"|"compare"|"focus";title?:string;accent?:string;sourceText:string;pip:"circle"|"rect"|"hidden";overlay?:boolean;assetId?:string;image?:string;video?:string;videoStart?:number;crop?:string;items:Item[];summary?:Item;placement?:Placement;presenter?:{x:number;y:number};slides?:Slide[]};
-export type EditorialPlan={meta:{title?:string;fps:number;duration:number;font?:string;aspect?:"9:16"|"16:9";aspectSource?:"auto"|"manual";orientation?:"portrait"|"landscape";sourceSize?:number[];sourceRotation?:number;backdrop?:"auto"|"scene"|"texture"|"blur"|"gradient"|"image";subtitle?:{x:number;y:number;width:number};faceBox?:number[]};background?:string;scenes:EditorialScene[];captions:{start:number;end:number;text:string;key?:string}[];music?:{file:string;volume:number};sfx?:{at:number;file:string;volume:number}[]};
+type Item={text:string;at:number;glyph?:Glyph;label?:string;assetId?:string;image?:string;video?:string;videoStart?:number;crop?:string;sourceText:string};
+export type EditorialScene={from:number;to:number;visual?:GuidedVisual;anchor?:GuidedAnchor;boardTheme?:BoardTheme;chapter?:string;camera?:FootageCamera;framing?:"detail"|"wide"|"portrait";kind:"type"|"cards"|"sticker"|"band"|"compare"|"focus";title?:string;accent?:string;sourceText:string;pip:"circle"|"rect"|"hidden";overlay?:boolean;assetId?:string;image?:string;video?:string;videoStart?:number;crop?:string;items:Item[];summary?:Item;placement?:Placement;presenter?:{x:number;y:number};slides?:Slide[]};
+export type EditorialPlan={meta:{editorial?:"guided";title?:string;fps:number;duration:number;font?:string;aspect?:"9:16"|"16:9";aspectSource?:"auto"|"manual";orientation?:"portrait"|"landscape";sourceSize?:number[];sourceRotation?:number;backdrop?:"auto"|"scene"|"texture"|"blur"|"gradient"|"image";subtitle?:{x:number;y:number;width:number};faceBox?:number[]};background?:string;scenes:EditorialScene[];captions:{start:number;end:number;text:string;key?:string}[];music?:{file:string;volume:number};sfx?:{at:number;file:string;volume:number}[]};
 export {layoutFor};
 export function createEditorialRenderer(plan:EditorialPlan, assetBase:string, sourceFrameBase:string){
 const L:Layout=layoutFor(plan.meta.aspect),W=L.W,H=L.H,fs=(n:number)=>Math.round(n*L.fontScale),CANVAS:[number,number]=[W,H];
@@ -134,7 +136,69 @@ const SceneBackdrop:React.FC<{scene:EditorialScene;t:number}>=({scene,t})=>{
 };
 // 镜头内容：标题与主体分开运动。接力为顺序交接：旧镜头在分界前半拍推走/后退淡出，新镜头在分界后半拍推入/由远及近，
 // 两张大卡不同时出现；人物窗放大前内容向前「穿越」淡出（缩放只 3.5%），全部用同一条 SMOOTH 缓动。
+const GuidedFootage:React.FC<{scene:EditorialScene;t:number;chainedIn:boolean}>=({scene,t,chainedIn})=>{
+  const duration=Math.max(.1,scene.to-scene.from);
+  const inP=SMOOTH((t-scene.from+.24)/.38),outP=1-SMOOTH((t-scene.to+.05)/.82);
+  const p=inP*outP;
+  if(!scene.video||p<=.001)return null;
+  const tone=toneFor(scene);
+  const detail=scene.framing==="detail"&&L.aspect==="16:9";
+  const portrait=scene.framing==="portrait"&&L.aspect==="16:9";
+  const reframed=Math.min(Math.max(t,scene.from),scene.to-.08);
+  const camTf=footageTransform(scene.camera,(reframed-scene.from)/duration);
+  // 进出场电影感微缩放 + 轻去模糊过渡；连续实拍切换时叠加轻微横向推进与暖金掠光
+  const transScale=mix(chainedIn?1.08:1.06,1,inP)*mix(1.04,1,outP);
+  const transDx=chainedIn?mix(58,0,inP):0;
+  const wipePct=chainedIn?Math.round(mix(100,0,inP)):0;
+  const flashP=interpolate(t,[scene.from-.16,scene.from+.34],[0,1],{...CLAMP,easing:EASE.move});
+  const flashOp=Math.sin(flashP*Math.PI)*.4;
+
+  return <AbsoluteFill style={{opacity:p,background:C.bg,overflow:"hidden",clipPath:chainedIn&&inP<.99?`polygon(0 0, ${100-wipePct}% 0, ${Math.max(0,108-wipePct)}% 100%, 0 100%)`:undefined}}>
+    {/* portrait / detail 使用同源代表图极度虚化铺底，消除死黑同时不额外解码第二路视频流 */}
+    {(portrait||detail)&&<AbsoluteFill style={{overflow:"hidden",transform:`scale(${mix(1.2,1.28,SMOOTH((reframed-scene.from)/duration))})`,filter:`blur(${portrait?24:20}px) brightness(.44) saturate(1.12)`}}>
+      <Photo image={scene.image} crop={scene.crop}/>
+      <AbsoluteFill style={{background:`radial-gradient(ellipse at 74% 46%,${rgba(tone.glow,.18)},rgba(12,10,8,.78) 72%)`}}/>
+    </AbsoluteFill>}
+
+    {/* 主实拍画框：支持全幅、右侧景深羽化、竖屏电影圆角画框 */}
+    <AbsoluteFill style={{
+      left:portrait?"46%":detail?"26%":0,
+      top:portrait?"7%":0,
+      right:portrait?undefined:0,
+      width:portrait?"36%":"auto",
+      height:portrait?"84%":"100%",
+      overflow:"hidden",
+      borderRadius:portrait?28:0,
+      border:portrait?`1.5px solid ${rgba(tone.glow,.38)}`:undefined,
+      boxShadow:portrait?`0 32px 72px -18px rgba(0,0,0,.82),0 0 44px ${rgba(tone.glow,.18)},inset 0 1px 0 rgba(255,255,255,.35)`:undefined,
+      WebkitMaskImage:detail?"linear-gradient(90deg,transparent 0%,#000 22%)":undefined,
+      maskImage:detail?"linear-gradient(90deg,transparent 0%,#000 22%)":undefined,
+      transform:`translate3d(${transDx.toFixed(1)}px,0,0) scale(${transScale.toFixed(4)})`,
+    }}>
+      <AbsoluteFill style={{transform:camTf,transformOrigin:"54% 48%"}}>
+        <Media {...scene} from={scene.from} t={reframed}/>
+      </AbsoluteFill>
+    </AbsoluteFill>
+
+    {/* 电影感暗角与色调光晕，托出左下角 MG 卡和字幕 */}
+    <AbsoluteFill style={{background:L.aspect==="16:9"
+      ?`linear-gradient(80deg,rgba(12,10,8,.76) 0%,rgba(12,10,8,.22) 48%,transparent 74%),linear-gradient(0deg,rgba(10,8,6,.72) 0%,transparent 36%),radial-gradient(760px 520px at 14% 82%,${rgba(tone.glow,.15)},transparent 68%)`
+      :`linear-gradient(0deg,rgba(10,8,6,.82) 0%,rgba(10,8,6,.2) 44%,transparent 70%)`}}/>
+
+    {/* 转场暖金/色调掠光（Light Sweep），增强镜头衔接动感 */}
+    {flashOp>.01&&<AbsoluteFill style={{pointerEvents:"none",mixBlendMode:"screen",opacity:flashOp}}>
+      <div style={{position:"absolute",top:-120,bottom:-120,width:"42%",left:`${mix(-48,128,flashP)}%`,transform:"skewX(-18deg)",background:`linear-gradient(90deg,transparent,${rgba(tone.glow,.55)} 45%,rgba(255,248,232,.52) 52%,transparent)`,filter:"blur(26px)"}}/>
+    </AbsoluteFill>}
+  </AbsoluteFill>;
+};
 const SceneContent:React.FC<{scene:EditorialScene;t:number}>=({scene,t})=>{
+  if(scene.visual){
+    const s=st(scene);
+    const anchor=guidedAnchor(scene) as GuidedAnchor;
+    return <CountCtx.Provider value={s.countDeadline}>
+      <GuidedGraphic visual={scene.visual} anchor={anchor} boardTheme={scene.boardTheme} title={scene.title} image={scene.image?mediaFile(scene.image):undefined} t={t} boxes={guidedBoxes(L,scene)} tone={toneFor(scene)} start={s.start} end={s.end} cues={scene.items.map((item,i)=>({...item,at:s.items[i]}))}/>
+    </CountCtx.Provider>;
+  }
   const s=st(scene),rin=s.relayIn,rout=s.relayOut,end=s.end,zoomOut=!rout&&!scene.overlay&&!!morphAt(scene.to)&&morphAt(scene.to)!.to.kind==="full";
   const [vx,vy]=L.relay;
   let tf="",op=1,blur=0,inOp=1,exitOp=1,exitBlur=0;
@@ -168,18 +232,81 @@ const Backdrop:React.FC<{t:number;amount:number;glow:readonly number[]}>=({t,amo
   <AbsoluteFill style={{backgroundImage:GRAIN,backgroundSize:"260px 260px",backgroundPosition:`${(Math.floor(t*12)%5)*53}px ${(Math.floor(t*12)%7)*37}px`,opacity:.11}}/>
   <AbsoluteFill style={{boxShadow:`inset 0 0 ${Math.round(Math.min(W,H)*.24)}px rgba(0,0,0,.55)`}}/>
 </AbsoluteFill>;
+// 真人全屏动态运镜（只在全屏状态生效，缩窗时平滑归零，不改变人物窗外框）：
+// 温和呼吸微推拉 + 按锚点方向智能平衡构图（左图右移/右图左移/双侧居中）+ 印章/金句干脆 Jump-Zoom 推镜。
+const presenterCamera=(t:number,fullWeight:number)=>{
+  if(fullWeight<=.001)return {scale:1,dx:0,dy:0,shadeLeft:0,shadeRight:0};
+  const breathe=1.018+Math.sin(t*.42)*.016;
+  let emphasis=0,panX=0,shadeLeft=0,shadeRight=0;
+  for(const sc of scenes){
+    if(!sc.overlay||!sc.visual)continue;
+    const s=st(sc);
+    const punchy=sc.visual==="stamp"||sc.visual==="kinetic";
+    const inDur=punchy?.26:.58;
+    const a=SMOOTH((t-(s.start-(punchy?.04:.18)))/inDur),b=1-SMOOTH((t-(s.end-.36))/.52);
+    const w=Math.max(0,Math.min(a,b));
+    if(w<=.001)continue;
+    const boost=punchy?.052:(sc.visual==="merge"||sc.visual==="note"||sc.visual==="stat"?.04:.028);
+    const cueBoost=sc.visual==="merge"&&s.items[2]?SMOOTH((t-s.items[2])/.45)*.02:0;
+    emphasis=Math.max(emphasis,(boost+cueBoost)*w);
+    const anc=guidedAnchor(sc);
+    if(anc==="split"){
+      shadeLeft=Math.max(shadeLeft,w*.85);
+      shadeRight=Math.max(shadeRight,w*.85);
+    }else if(anc==="right"||anc==="shoulder-right"){
+      if(L.aspect==="16:9")panX=-14*w;
+      shadeRight=Math.max(shadeRight,w);
+    }else{
+      if(L.aspect==="16:9")panX=14*w;
+      shadeLeft=Math.max(shadeLeft,w);
+    }
+  }
+  const scale=mix(1,breathe+emphasis,fullWeight);
+  const dx=panX*fullWeight;
+  const dy=Math.sin(t*.28)*4*fullWeight;
+  return {scale,dx,dy,shadeLeft:shadeLeft*fullWeight,shadeRight:shadeRight*fullWeight};
+};
 const Presenter:React.FC<{t:number}>=({t})=>{
   const state=samplePresenter(presenterChanges,t,CANVAS);
   const [left,top,width,height,radius]=state.box;
   const ring=interpolate(width,[Math.min(dock.circle[2],dock.rect[2]),W],[1,0],CLAMP);
-  const scale=Math.max(width/W,height/H);
-  const videoX=(width-W*scale)*.5,videoY=(height-H*scale)*.42;
+  const cam=presenterCamera(t,1-ring);
+  const baseScale=Math.max(width/W,height/H);
+  const effScale=baseScale*cam.scale;
+  const videoX=(width-W*effScale)*.5+cam.dx,videoY=(height-H*effScale)*.42+cam.dy;
   const layout=width<W*.5&&height<H*.5?"presenter":"presenter-transition";
-  const videoStyle:React.CSSProperties={position:"absolute",left:0,top:0,width:W,height:H,objectFit:"cover",transformOrigin:"0 0",transform:`translate3d(${videoX}px,${videoY}px,0) scale(${scale})`,willChange:"transform",backfaceVisibility:"hidden"};
-  return <div data-layout={layout} data-window-state={state.kind} style={{position:"absolute",left:0,top:0,width,height,transform:`translate3d(${left}px,${top}px,0)`,opacity:state.opacity,borderRadius:radius,boxShadow:`0 ${26*ring}px ${54*ring}px rgba(0,0,0,${.5*ring}),0 0 ${30*ring}px rgba(156,196,240,.12),0 0 ${56*ring}px rgba(232,194,122,.22)`,willChange:"transform,opacity"}}>
-    <div style={{position:"absolute",inset:-4*ring,borderRadius:radius+4,opacity:ring,background:`conic-gradient(from ${125+t*18}deg,${C.gold},#FFF4D6 14%,${C.goldDeep} 32%,#5A4626 46%,${C.gold} 62%,#FFF8E5 76%,${C.ice} 84%,${C.gold})`}}/>
+  const videoStyle:React.CSSProperties={position:"absolute",left:0,top:0,width:W,height:H,objectFit:"cover",transformOrigin:"0 0",transform:`translate3d(${videoX}px,${videoY}px,0) scale(${effScale})`,willChange:"transform",backfaceVisibility:"hidden"};
+  return <div data-layout={layout} data-window-state={state.kind} style={{position:"absolute",left:0,top:0,width,height,transform:`translate3d(${left}px,${top}px,0)`,opacity:state.opacity,borderRadius:radius,boxShadow:`0 ${26*ring}px ${54*ring}px rgba(0,0,0,${.55*ring}),0 0 ${32*ring}px rgba(156,196,240,.14),0 0 ${60*ring}px rgba(232,194,122,.28)`,willChange:"transform,opacity"}}>
+    <div style={{position:"absolute",inset:-4*ring,borderRadius:radius+4,opacity:ring,background:`conic-gradient(from ${125+t*24}deg,${C.gold},#FFF4D6 14%,${C.goldDeep} 32%,#5A4626 46%,${C.gold} 62%,#FFF8E5 76%,${C.ice} 84%,${C.gold})`}}/>
     <div style={{position:"absolute",inset:0,borderRadius:radius,overflow:"hidden",background:C.bg}}><SourceLayer t={t} show={state.opacity>.001} style={videoStyle}/>
-      <div style={{position:"absolute",inset:0,borderRadius:radius,boxShadow:`inset 0 1px 0 rgba(255,255,255,${.25*ring})`}}/></div>
+      {/* 按当前 MG 锚点智能压暗对应侧背景，把玻璃卡片/无框大字与主播主体立体托出 */}
+      {cam.shadeLeft>.01&&<div style={{position:"absolute",inset:0,pointerEvents:"none",opacity:cam.shadeLeft,background:L.aspect==="16:9"?"linear-gradient(90deg,rgba(12,10,8,.56) 0%,rgba(12,10,8,.26) 30%,transparent 50%)":"linear-gradient(0deg,rgba(12,10,8,.58) 0%,transparent 48%)"}}/>}
+      {cam.shadeRight>.01&&L.aspect==="16:9"&&<div style={{position:"absolute",inset:0,pointerEvents:"none",opacity:cam.shadeRight,background:"linear-gradient(270deg,rgba(12,10,8,.56) 0%,rgba(12,10,8,.26) 30%,transparent 50%)"}}/>}
+      <div style={{position:"absolute",inset:0,borderRadius:radius,boxShadow:`inset 0 1px 0 rgba(255,255,255,${.28*ring})`}}/></div>
+  </div>;
+};
+// 顶部短驻章节定位胶囊（大段落切换时出现约 2.8 秒后柔和收起，位于安全区顶部不压人脸与 MG）
+const ChapterPill:React.FC<{scene:EditorialScene;t:number}>=({scene,t})=>{
+  if(!scene.chapter)return null;
+  const showStart=scene.from+.08,showEnd=Math.min(scene.to-.25,showStart+2.85);
+  if(t<showStart||t>showEnd+.35)return null;
+  const inP=enter(t,showStart,.36,EASE.out);
+  const outP=1-interpolate(t,[showEnd,showEnd+.34],[0,1],{...CLAMP,easing:EASE.exit});
+  const op=inP*outP;
+  if(op<=.001)return null;
+  const tone=toneFor(scene);
+  const top=L.aspect==="16:9"?74:204,left=L.aspect==="16:9"?76:68;
+  return <div style={{
+    position:"absolute",left,top,zIndex:30,opacity:op,pointerEvents:"none",
+    transform:`translate3d(0,${(1-inP)*-14+(1-outP)*-10}px,0)`,
+    display:"inline-flex",alignItems:"center",gap:10,padding:"9px 20px",borderRadius:99,
+    background:"linear-gradient(145deg,rgba(24,20,16,.88),rgba(12,10,8,.94))",
+    border:`1px solid ${rgba(tone.glow,.45)}`,
+    boxShadow:`0 14px 28px -8px rgba(0,0,0,.68),0 0 22px ${rgba(tone.glow,.2)}`,
+    fontSize:L.aspect==="16:9"?22:26,fontWeight:900,letterSpacing:1.2,color:tone.hi,
+  }}>
+    <span style={{width:8,height:8,borderRadius:"50%",background:tone.hi,boxShadow:`0 0 10px ${tone.a}`}}/>
+    {scene.chapter}
   </div>;
 };
 const clean=(s:string)=>s.replace(/[\p{P}\p{S}]+/gu," ").replace(/\s+/g," ").trim();
@@ -192,8 +319,8 @@ const Caption:React.FC<{t:number;opacity:number}>=({t,opacity})=>{
   const cue=captions.find(c=>t>=c.start&&t<c.end);if(!cue)return null;
   const p=enter(t,cue.start,.16),k=cue.key?cue.text.indexOf(cue.key):-1,sub=plan.meta.subtitle||L.subtitle;
   return <div data-layout="subtitle" style={{position:"absolute",left:sub.x,top:sub.y,width:sub.width,display:"flex",justifyContent:"center",opacity:p*opacity,transform:`translateY(${(1-p)*8}px)`}}>
-    <div style={{fontSize:L.subtitle.font,lineHeight:1.3,whiteSpace:"nowrap",padding:"12px 30px 14px",borderRadius:R.chip,background:"rgba(14,11,8,.56)",backdropFilter:"blur(10px)",border:"1px solid rgba(255,255,255,.08)",boxShadow:"0 14px 30px -10px rgba(0,0,0,.6)",fontFamily:plan.meta.font?'"Puhui",sans-serif':UI_FONT,fontWeight:800,color:C.ink,textShadow:"0 2px 6px rgba(0,0,0,.55)"}}>
-      {k<0?cue.text:<>{cue.text.slice(0,k)}<span style={{color:C.gold}}>{cue.key}</span>{cue.text.slice(k+cue.key!.length)}</>}
+    <div style={{fontSize:L.subtitle.font,lineHeight:1.3,whiteSpace:"nowrap",padding:"12px 32px 14px",borderRadius:18,background:"linear-gradient(180deg,rgba(22,18,14,.84),rgba(12,10,8,.9))",border:"1px solid rgba(255,244,225,.14)",boxShadow:"0 16px 34px -10px rgba(0,0,0,.72),inset 0 1px 0 rgba(255,244,225,.18)",fontFamily:plan.meta.font?'"Puhui",sans-serif':UI_FONT,fontWeight:800,color:C.ink,textShadow:"0 2px 8px rgba(0,0,0,.65)"}}>
+      {k<0?cue.text:<>{cue.text.slice(0,k)}<span style={{color:C.goldHi,textShadow:"0 0 18px rgba(232,194,122,.48),0 2px 6px rgba(0,0,0,.65)"}}>{cue.key}</span>{cue.text.slice(k+cue.key!.length)}</>}
     </div>
   </div>;
 };
@@ -203,18 +330,30 @@ const Video:React.FC=()=>{
   const state=samplePresenter(presenterChanges,t,CANVAS);
   const morph=state.active?.morph?state.active:undefined;
   const p=morph?(t-morph.start)/(morph.end-morph.start):0;
-  const captionOpacity=morph?Math.max(interpolate(p,[0,.16],[1,0],CLAMP),interpolate(p,[.82,1],[0,1],CLAMP)):1;
+  const captionOpacity=plan.meta.editorial==='guided'?1:morph?Math.max(interpolate(p,[0,.16],[1,0],CLAMP),interpolate(p,[.82,1],[0,1],CLAMP)):1;
   const ambient=Math.max(interpolate(state.box[2],[Math.min(dock.circle[2],dock.rect[2]),W],[1,0],CLAMP),1-state.opacity);
   const visibleScenes=scenes.filter(scene=>t>=scene.from-1&&t<contentEnd(scene)+.05);
   // 背景光影随当前镜头色调（冷暖）平滑过渡。
   const glow=toneGlowAt(timing,t);
   return <AbsoluteFill data-review-canvas style={{background:C.bg,fontFamily:'"Puhui","PingFang SC",sans-serif',fontWeight:900,color:C.ink}}>
     <Backdrop t={t} amount={ambient} glow={glow}/>
-    {scenes.filter(scene=>(scene.kind==="band"||scene.kind==="focus")&&t>=scene.from-1&&t<scene.to+HALF+.05).map(scene=><SceneBackdrop key={scene.from} scene={scene} t={t}/>)}
+    {scenes.filter(scene=>!scene.visual&&(scene.kind==="band"||scene.kind==="focus")&&t>=scene.from-1&&t<scene.to+HALF+.05).map(scene=><SceneBackdrop key={scene.from} scene={scene} t={t}/>)}
+    {scenes.filter(scene=>scene.visual==='footage'&&t>=scene.from-.24&&t<scene.to+.86).map(scene=>{
+      const idx=scenes.indexOf(scene),prev=idx>0?scenes[idx-1]:undefined;
+      const chainedIn=!!prev&&prev.visual==='footage'&&Math.abs(prev.to-scene.from)<.12;
+      return <GuidedFootage key={scene.from} scene={scene} t={t} chainedIn={chainedIn}/>;
+    })}
+    {scenes.filter(scene=>scene.visual==='board'&&t>=scene.from-.2&&t<scene.to+.6).map(scene=>{
+      const s=st(scene);
+      return <CountCtx.Provider key={scene.from} value={s.countDeadline}>
+        <GuidedBoard theme={scene.boardTheme} title={scene.title} box={guidedBoxes(L,scene)[0]} t={t} from={scene.from} to={scene.to} start={s.start} end={s.end} tone={toneFor(scene)} cues={scene.items.map((item,i)=>({...item,at:s.items[i]}))}/>
+      </CountCtx.Provider>;
+    })}
     {visibleScenes.filter(scene=>!scene.overlay).map(scene=><SceneContent key={scene.from} scene={scene} t={t}/>)}
     <Foreground t={t} W={W} H={H} amount={ambient} glow={glow}/>
     <Presenter t={t}/>
     {visibleScenes.filter(scene=>scene.overlay).map(scene=><SceneContent key={scene.from} scene={scene} t={t}/>)}
+    {scenes.filter(scene=>scene.chapter&&t>=scene.from&&t<=scene.to+.5).map(scene=><ChapterPill key={`ch-${scene.from}`} scene={scene} t={t}/>)}
     <Caption t={t} opacity={captionOpacity}/>
   </AbsoluteFill>;
 };

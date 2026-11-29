@@ -18,9 +18,11 @@ export async function createMediaServer(ep) {
    res.setHeader('Cache-Control','no-store');
    const route=decodeURIComponent(url.pathname.slice(token.length+2));
    if(route==='frame.jpg'){
-    const file=videos.get(url.searchParams.get('asset')),frame=Number(url.searchParams.get('frame'));
+    const asset=url.searchParams.get('asset'),file=videos.get(asset),frame=Number(url.searchParams.get('frame'));
     if(!file||!Number.isSafeInteger(frame)||frame<0)throw Error('无效画面请求');
-    const child=spawn('ffmpeg',['-v','error','-threads','1','-ss',String(frame/ep.plan.meta.fps),'-i',file,'-an','-frames:v','1','-threads','1','-c:v','mjpeg','-q:v','2','-f','image2pipe','pipe:1']);
+    const rawSec=frame/ep.plan.meta.fps;
+    const sec=asset==='source'&&ep.plan.meta.duration?Math.min(rawSec,Math.max(0,ep.plan.meta.duration-.06)):rawSec;
+    const child=spawn('ffmpeg',['-v','error','-threads','1','-ss',String(sec),'-i',file,'-an','-frames:v','1','-threads','1','-c:v','mjpeg','-q:v','2','-f','image2pipe','pipe:1']);
     children.add(child);
     const chunks=[];child.stdout.on('data',c=>chunks.push(c));child.stderr.resume();
     child.on('error',()=>{if(!res.headersSent)res.writeHead(500);res.end();});
